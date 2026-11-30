@@ -102,7 +102,10 @@ def has_ai_keywords(path: str, start: float, dur: float) -> tuple:
         text = ''.join(s.text for s in segs)
     except Exception as e:
         return None, f'whisper 不可用: {e}'
-    keywords = ['AI 生成', 'AI生成', '人工合成', '版权归原作者', '版权']
+    keywords = ['AI 生成', 'AI生成', '人工合成', '版权归原作者', '版权',
+                # 2026-10-13 补：ASR 常把声明转成繁体/近音（如『本音频由 AI』→『而愛』），否则误报 FAIL
+                '生成內容', '生成内容', '觀點引用', '观点引用', '版權歸原作者', '版權',
+                '而愛生成', '而爱生成', '本音頻由', '本音频由', '音頻由 AI', '音频由 AI']
     hit = any(k in text for k in keywords)
     return hit, text[:80]
 

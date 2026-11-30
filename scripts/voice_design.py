@@ -47,7 +47,23 @@ SYNTH_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-gene
 # 声音设计模型（create 用）
 DESIGN_MODEL = "qwen-voice-design"
 # 目标语音合成模型（create 的 target_model / synth 的 model）
-SYNTH_MODEL = "qwen3-tts-vd-2026-01-26"
+# ⚠️ 2026-10-12：百炼「声音设计」API 下线（qwen-voice-design / qwen3-tts-vd-* 一律
+#    `InvalidParameter: Model not exist.`）。改用内置音色模型 qwen3-tts-flash；
+#    已下线的定制音色 ID 按 STOCK_VOICE_FALLBACK 回退（007 2026-10-12 裁定 husky_tender→Cherry）。
+SYNTH_MODEL = "qwen3-tts-flash"
+
+# 已下线的定制音色短名 → 内置音色回退（voice_design 能力恢复后删）
+STOCK_VOICE_FALLBACK = {"husky_tender": "Cherry"}
+_RETIRED_VOICE_MARK = "qwen-tts-vd-"
+
+
+def resolve_voice(voice):
+    """定制音色 ID（qwen-tts-vd-…）已不可用 → 回退到内置音色；其余原样返回。"""
+    if voice and voice.startswith(_RETIRED_VOICE_MARK):
+        short = voice.split("-voice-")[0].replace(_RETIRED_VOICE_MARK, "")
+        return STOCK_VOICE_FALLBACK.get(
+            short, os.environ.get("QWEN_TTS_FALLBACK_VOICE", "Cherry"))
+    return voice
 
 
 def get_api_key():
@@ -125,7 +141,7 @@ def cmd_create(args):
 def cmd_synth(args):
     payload = {
         "model": SYNTH_MODEL,
-        "input": {"text": args.text, "voice": args.voice},
+        "input": {"text": args.text, "voice": resolve_voice(args.voice)},
         "parameters": {"sample_rate": 24000, "response_format": "wav"},
     }
     key = get_api_key()

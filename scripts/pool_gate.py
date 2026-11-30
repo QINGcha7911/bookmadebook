@@ -6,13 +6,15 @@
     from pool_gate import PoolGate
     g = PoolGate()
     g.is_clean("ancient_armor_china/01.mp4")      # -> True / False
-    g.verdict("abacus_wood/01.mp4")               # -> "face"
+    g.verdict("abacus_wood/01.mp4")               # -> "face"（= 畸形/错乱人脸；自然正脸不在此列）
     g.clean_index()["ancient_armor_china"]        # -> ["01.mp4","02.mp4", ...] 确定性排序
 
 设计口径（不砍判据、不改台账）:
   · 唯一权威 = `/mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/pool_common_china/_qc_pool_certify.json`
-    判据 pc-v6-20260926-noinfo-guard3-regionnorm1-fullnotes（flash 单跑 + 白名单守卫 + 地域归一化，32/32 对照背书）
+    判据 pc-v7-20261006-facemalformed1（flash 单跑 + 白名单守卫 + 地域归一化 + 畸形人脸轴）
   · 「干净」= verdict == "clean"。face / non_japan / modern 一律不得入选（fail-closed）。
+  · ⚠️ 2026-10-06 口径变更（用户拍板）：face 轴语义由「**真人正脸**」改为「**畸形/错乱人脸**」——
+    自然正脸（含清晰正脸）**不再拦**；只拦五官错位/融合/多指/恐怖谷/脸糊成团的 AI 崩坏脸。
   · **不在台账里的段一律视为不可用**（fail-closed）：池是按台账 1:1 建的（4740 段 ↔ 4740 条，实测零差集），
     不在台账 ⇒ 要么是池外旧素材、要么是新抓未体检素材 —— 两者都没过判据，不得入片。
   · 本库**绝不**写台账、池文件或仓库任何文件。

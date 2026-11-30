@@ -18,6 +18,8 @@ import argparse
 import contextlib
 import json
 import os
+import sys as _sys
+import assert_unique_sources as AUS  # 2026-09-28 路径唯一性硬断言
 import re
 import subprocess
 from collections import defaultdict
@@ -493,6 +495,9 @@ def pick_items_dedup_global(root, chapters, times, lines, scene_map, motion, tot
             items.append((str(f), sd, "video", d))
         print(f"  Ch{k+1} {label}: {len(picks)} 镜 × {spans[k]/max(1,len(picks)):.1f}s"
               f" | 目录 {len(set(d for _,_,d,_ in picks))}/{len(dirs_k[k])}")
+    # 2026-09-29（005）修正：原断言写在 return 之后 = 死代码（永不执行）⇒ 移到 return 之前。
+    if not AUS.check(items, label='pick_items_dedup_global'):
+        _sys.exit(2)          # 源路径重复 ⇒ 拒绝合成
     return segs, items, titles
 
 
@@ -593,6 +598,9 @@ def pick_items_dedup_legacy(root, chapters, times, lines, scene_map, motion, tot
         print(f"  ❌ 最终选材仍有 {len(_dups)} 组同源重复 → /tmp/qc_dups_unresolved.json（门禁须拦截，不得交付）")
     else:
         print("  ✅ 最终选材零同源重复")
+    # 2026-09-29（005）修正：原断言写在 return 之后 = 死代码（永不执行）⇒ 移到 return 之前。
+    if not AUS.check(items, label='pick_items'):
+        _sys.exit(2)          # 源路径重复 ⇒ 拒绝合成
     return segs, items, titles
 
 
@@ -738,14 +746,30 @@ def _heal_swap(pgmod, pg, cur_key, shot_dur, cand_pool, used, failed, probe_root
 
 
 def _batch_fingerprint(items_sub, i0, i1, off, dur):
-    """分段指纹：几何 + 该批逐镜（路径/镜长）→ 防「旧几何分段拼新几何片」（SPEC §6.5）。"""
+    """分段指纹：几何 + 该批逐镜（路径/镜长）+ **素材文件 size+mtime** → 防「旧几何分段拼新几何片」。
+
+    2026-10-10（K-19）：在原有「镜数+bounds+chunk 版本+逐镜路径/镜长」基础上追加
+    `|{路径}:{size}:{mtime}:{时长}` ⇒ 防「同路径换内容仍拼旧段」（素材被换/重导但文件名不变时，
+    size/mtime 变化即指纹变化，续拼必被拦下）。缺失文件保守编码为 -1（与「存在」桶区分）。
+    """
     import hashlib
     h = hashlib.md5()
     h.update(f"n{len(items_sub)}|{i0}-{i1}|{off:.3f}|{dur:.3f}"
              f"|chunk{os.environ.get('COMPOSE_CHUNK', '24')}".encode())
     for p, d, _k in items_sub:
         h.update(f"|{Path(p).name}:{d:.4f}:{p}".encode())
+        try:
+            _st = os.stat(p)
+            _sz, _mt = _st.st_size, int(_st.st_mtime)
+        except OSError:
+            _sz, _mt = -1, -1                 # 文件缺失：保守编码（≠ 存在）
+        h.update(f"|{p}:{_sz}:{_mt}:{d:.4f}".encode())
     return h.hexdigest()
+
+
+def _parts_dir_fp8(items_all, full_dur):
+    """整片选材指纹前 8 位：用于 parts 目录命名（指纹变 ⇒ 新目录 ⇒ 构造上不可能混几何，2026-10-10）。"""
+    return _batch_fingerprint(items_all, 0, len(items_all), 0.0, float(full_dur or 0.0))[:8]
 
 
 def _part_sidecar_write(pth, items_sub, i0, i1, off, dur):
@@ -760,16 +784,23 @@ def _part_sidecar_write(pth, items_sub, i0, i1, off, dur):
 
 
 def _part_sidecar_check(pth, items_sub, i0, i1, off, dur):
-    """None=一致或无法校验（出声放行）；str=不一致原因（调用方 exit 7）。"""
+    """几何/素材一致性校验（**fail-closed**，K-19）。
+
+    返回 None = 一致（可复用）；返回 **str** = 不一致/无法校验的原因（调用方 exit 7）。
+    ⚠️ 2026-10-10 修：**无 sidecar 指纹文件时由「返回 None 出声放行」改为「拒绝」**。
+    旧行为是 fail-open：parts 目录残留旧几何片段、部分批次又没写 sidecar 时就一路放行，
+    拼出「混合几何成片」或中途停摆（《一个人的朝圣》晚班停摆根因）。缺指纹即无法证明几何一致
+    ⇒ 一律拒绝复用（宁可整批重渲，也不静默拼旧段）。
+    """
     sp = Path(str(pth) + ".json")
     fp = _batch_fingerprint(items_sub, i0, i1, off, dur)
     if not sp.exists():
-        print(f"⚠️ 批 {pth.name} 无指纹 sidecar，无法校验几何一致性（旧产物）→ 出声放行")
-        return None
+        return (f"缺 sidecar 指纹文件 {sp.name}（期望 fp={fp[:12]}…，"
+                f"shots={len(items_sub)}，bounds=[{i0},{i1}]）→ 无法校验几何一致性，拒绝复用")
     try:
         d = json.loads(sp.read_text(encoding="utf-8"))
     except Exception as e:
-        return f"sidecar 解析失败 {e}"
+        return f"sidecar 解析失败 {e}（期望 fp={fp[:12]}…）"
     if d.get("fingerprint") != fp:
         return (f"fingerprint {str(d.get('fingerprint'))[:12]}… != 当前 {fp[:12]}…"
                 f"（shots {d.get('shots')} vs {len(items_sub)}，bounds {d.get('bounds')} vs [{i0},{i1}]）")
@@ -894,10 +925,21 @@ def main():
     # 余量的镜，而不是全砸给最长的那个素材（默认实现按 headroom 比例分配，实测把
     # 一个 14.7s 素材撑成 15.3s 长镜，画面节奏突兀）。上限仍不超过素材实长。
     def _fit_water(files, span, n):
-        """files: 素材路径列表（与 compose_scene_map.fit_shot_durations 同签名）。"""
+        """files: 素材路径列表（与 compose_scene_map.fit_shot_durations 同签名）。
+
+        ⚠️ 2026-09-29（005）冻结根因修复：上限必须是「素材实长 − XFADE_DUR」。
+          本函数是实际生效的实现（下面 monkey-patch 掉了 compose_scene_map 的同名函数），
+          原先 caps 用素材**全长**、且素材不够时 `d=[x*k]` 按比例撑过素材实长 ⇒
+          合成端 xfade 链 `trim=duration={dur+1.5}` 吃不满帧 → framesync 抱末帧输出
+          = 成片「大段冻结」（厨房早班 v1 实测 320s/654s 冻结）。现在：如实留缺口，
+          不循环、不复制帧，由合成端 fail-closed 每镜对账 exit 2 裁决。
+        """
         base = span / max(1, n)
-        caps = [C.probe_duration(str(f)) for f in files]
+        caps = [C.usable_len(str(f)) for f in files]  # 截断件按真实画面长度封顶
         caps = [c if c > 1.0 else base for c in caps]
+        caps = [max(0.5, c - 1.5) for c in caps]      # 扣掉 xfade 过渡余量（XFADE_DUR）
+        max_shot = float(__import__("os").environ.get("QY_MAX_SHOT_LEN", "8.0"))
+        caps = [min(c, max_shot) for c in caps]       # 单镜窗口硬上限（默认 8s）
         base = span / max(1, n)
         d = [min(base, c) for c in caps]
         for _ in range(200):
@@ -916,10 +958,11 @@ def main():
                     moved = True
             if not moved:
                 break
-        if sum(d) < span - 0.01:            # 全部素材用满仍不够 → 轻微循环铺满
-            k = span / sum(d)
-            d = [x * k for x in d]
-        d[-1] += span - sum(d)
+        _short = span - sum(d)
+        if _short > 0.01:                   # 全部素材用满仍不够：留缺口，禁止循环/复制帧
+            print(f"⚠️ 素材总量不足：本章缺口 {_short:.2f}s"
+                  f"（不循环、不复制帧；由 fail-closed 对账裁决）")
+            d[-1] = min(caps[-1], d[-1] + _short)
         return d
 
     C.fit_shot_durations = _fit_water
@@ -986,7 +1029,14 @@ def main():
     if args.pool_gate != "off":
         try:
             _pgmod = _load_pool_gate()
-            _pg = _pgmod.PoolGate()
+            # 2026-10-19 007：按书独立池时，台账门禁的「磁盘存在性」也要按 --pool-root 解析
+            # （旧版恒用 pool_common_china ⇒ 独立池全被判 missing_on_disk，整片 exit 3）
+            # 2026-10-19 007：按书独立池要同时用「本池的 clean 快照」，
+            # 否则 _clean_set 仍取常驻池快照 ⇒ 自愈换段/终审把本池全部判违规（exit 4）
+            _pool_root = Path(args.pool_root)
+            _clean_p = _pool_root / "_clean_clips_v6guard.json"
+            _pg = (_pgmod.PoolGate(pool_dir=_pool_root, clean_path=_clean_p)
+                   if _clean_p.exists() else _pgmod.PoolGate(pool_dir=_pool_root))
             _filt, _rep = _pg.filter_available(avail)
         except Exception as _e:
             print(f"❌ 台账门禁不可用 → 拒绝合成（fail-closed）：{_e!r}")
@@ -1027,6 +1077,64 @@ def main():
     segs, items, _ = pick_items_dedup(root, chapters, times, lines, scene_map, motion,
                                       full_dur, n_ch, poster_dir, avail, exclude, allow_static)
     n_vid = len(items)
+
+    # ── 2026-09-29（005）每镜「源 / 取用窗口 / 可用长度 / 镜长」对账表 + fail-closed ──
+    # 口径（007·2026-09-29 定）：每镜 镜长 + XFADE_DUR(1.5s 过渡) ≤ 素材可用长度；
+    # 不满足即 exit 2 拒绝合成——**不许靠 tpad/克隆末帧/循环重复帧凑时长**。
+    # 违规合法出路：换更长素材，或把一个镜拆成两镜（镜数变了要重跑 dry-run）。
+    _XF = 1.5
+    _viol = []
+    _trunc = []          # 2026-09-29（005）截断件门禁：容器时长 − 解码实长 > 0.5s ⇒ 剔
+    _TRUNC_GAP = 0.5
+    print("🧾 每镜对账（源 ｜ 取用窗口 ｜ 可用长度 ｜ 镜长 ｜ 余量 ｜ 截断）：")
+    for _i, _it in enumerate(items):
+        _p, _d = _it[0], _it[1]
+        try:
+            _len = C.usable_len(str(_p)) or 0.0     # 容器时长与解码实长取小（拦截断件）
+        except Exception:
+            _len = 0.0
+        try:
+            _decl = C.probe_duration(str(_p)) or 0.0
+        except Exception:
+            _decl = 0.0
+        _gap = (_decl - _len) if (_decl > 0 and _len > 0) else 0.0
+        _bad = _len > 0 and _d + _XF > _len + 1e-3
+        _is_trunc = _gap > _TRUNC_GAP
+        if _bad:
+            _viol.append((_i + 1, str(_p), _d, _len))
+        if _is_trunc:
+            _trunc.append((_i + 1, str(_p), _decl, _len, _gap))
+        if _bad or _is_trunc or _i < 6 or _i % 10 == 9 or _i == len(items) - 1:
+            print(f"  {'❌' if (_bad or _is_trunc) else '  '} [{_i + 1:02d}] "
+                  f"{Path(str(_p)).parent.parent.name}/{Path(str(_p)).name} ｜ 0.00–{_len:6.2f}s ｜ "
+                  f"可用 {_len:6.2f}s ｜ 镜长 {_d:6.2f}s ｜ 余量 {_len - _d:+.2f}s"
+                  + (f" ｜ ⚠️截断(容器 {_decl:.2f}s／缺 −{_gap:.2f}s)" if _is_trunc else ""))
+    _allow_trunc = __import__("os").environ.get("COMPOSE_ALLOW_TRUNCATED", "").lower() in ("1", "true", "yes")
+    if _trunc and not _allow_trunc:
+        print(f"❌ fail-closed（截断件门禁）：{len(_trunc)} 镜素材「容器时长 − 解码实长 > {_TRUNC_GAP}s」"
+              f"⇒ 该段真实可用画面不足，须剔出选材/换段（不得带病合成）：")
+        for _i, _p, _c, _l, _g in _trunc[:10]:
+            print(f"   [{_i:02d}] {_p}｜容器 {_c:.2f}s ／ 解码实长 {_l:.2f}s（缺口 −{_g:.2f}s）")
+        print("   → 处置：入 `book_<书名>_excluded.json` + `assets/scenes/_global_bad_sources.md`，重跑 dry-run；"
+              f"确需放行需显式 COMPOSE_ALLOW_TRUNCATED=1")
+        sys.exit(2)
+    _sum_dur = sum(_it[1] for _it in items)
+    _policy = __import__("os").environ.get("COMPOSE_SHOT_POLICY", "fail").lower()
+    if _viol and _policy != "loop":
+        print(f"❌ fail-closed：{len(_viol)} 镜素材短于「镜长+{_XF}s 过渡余量」"
+              f"（合成端会抱末帧＝大段冻结，禁止带病渲染）：")
+        for _i, _p, _d, _l in _viol[:10]:
+            print(f"   [{_i:02d}] {_p}｜镜长 {_d:.2f}s > 可用 {_l:.2f}s"
+                  f"（缺 {_d + _XF - _l:.2f}s）")
+        print(f"   → 换更长素材或拆镜后重跑；确要旧行为需显式 COMPOSE_SHOT_POLICY=loop"
+              f"（会循环素材＝重复画面，不建议交付）")
+        sys.exit(2)
+    if _viol:
+        print(f"⚠️ COMPOSE_SHOT_POLICY=loop：{len(_viol)} 镜将循环素材铺满（含重复画面，不建议交付）")
+    if _sum_dur < full_dur - 0.05 and _policy != "loop":
+        print(f"❌ fail-closed：镜头总时长 {_sum_dur:.2f}s < 整片 {full_dur:.2f}s"
+              f"（缺口 {full_dur - _sum_dur:.2f}s，会在批内造成抱末帧冻结）→ 拒绝合成")
+        sys.exit(2)
     print(f"🎬 共 {n_vid} 镜 | 素材去重 {len(set(i[0] for i in items))}/{n_vid}")
 
     # ── ② 同槽位换段钩子（--shot-override；只换素材路径，镜长/镜数不变）──────
@@ -1205,13 +1313,27 @@ def main():
     plan = scene_selector.ScenePlan(segments=segs, duration=full_dur)
     # 分段目录：--parts-dir 指定则**持久化**（跨进程复用，供 --only-batch 只重渲一批）；
     # 否则沿用临时目录并随进程删除（旧行为，逐字节等价）。
+    # 2026-10-10（K-19）：持久 parts 目录名**带选材指纹前 8 位**（`parts_fp<fp8>/`）⇒
+    # 指纹变（镜数/镜长/几何/素材 size+mtime 变）⇒ 落**另一个目录** ⇒ 构造上不可能
+    # 「旧几何分段拼新几何片」（补足只靠 sidecar 校验时 fail-open 的洞）。
     if args.parts_dir:
-        Path(args.parts_dir).mkdir(parents=True, exist_ok=True)
-        _td_ctx = contextlib.nullcontext(str(Path(args.parts_dir).resolve()))
+        _items_all = [(p, d, "video") for p, d, _, _ in items]
+        _fp8 = _parts_dir_fp8(_items_all, full_dur)
+        _pdir = Path(str(args.parts_dir)) / f"parts_fp{_fp8}"
+        _pdir.mkdir(parents=True, exist_ok=True)
+        print(f"🗂️ parts 目录（按选材指纹隔离）: {_pdir}  fp[:8]={_fp8}",
+              flush=True)
+        _td_ctx = contextlib.nullcontext(str(_pdir.resolve()))
     else:
         _td_ctx = tempfile.TemporaryDirectory(prefix="lb_scenemap_")
     with _td_ctx as td:
         items3 = [(p, d, "video") for p, d, _, _ in items]
+        if __import__("os").environ.get("COMPOSE_DUMP_SELECTION"):
+            _sp = Path(__import__("os").environ["COMPOSE_DUMP_SELECTION"])
+            _sp.parent.mkdir(parents=True, exist_ok=True)
+            _sp.write_text("\n".join(f"{d:.4f}\t{p}" for p, d, _k in items3) + "\n",
+                           encoding="utf-8")
+            print(f"📋 选材清单已落盘 {_sp}（{len(items3)} 镜）", flush=True)
 
         # ── 分块渲染（2026-09-26 OOM 根治 · 005）─────────────────────────
         # 单个 ffmpeg 同时打开 119 路输入 ⇒ 实测 ≈136MB/路 × 119 ≈ 16GB 常驻，
@@ -1255,6 +1377,15 @@ def main():
                 items=items_sub, pure_video=True, no_cta=True,
                 t_off=t_off, global_dur=full_dur,
                 chapter_times_abs=_chapter_abs, is_final_chunk=is_final)
+            if __import__("os").environ.get("COMPOSE_DUMP_FILTER"):
+                _dd = Path("/tmp/compose_filters"); _dd.mkdir(parents=True, exist_ok=True)
+                _safe = str(tag).replace("/", "_").replace(" ", "_")
+                (_dd / f"{_safe}.txt").write_text(
+                    f"# tag={tag} t_off={t_off} dur={dur} is_final={is_final}\n"
+                    f"# pngs={len(pngs)}\n"
+                    + "\n".join(f"#  PNG{i}: {p}" for i, p in enumerate(pngs))
+                    + "\n" + flt, encoding="utf-8")
+                print(f"   🧪 滤镜已落盘 /tmp/compose_filters/{_safe}.txt", flush=True)
             cmd = ["ffmpeg", "-y", "-v", "error"]
             # 仅当镜头时长 > 素材实长时才 -stream_loop -1（fit_shot_durations 已按素材
             # 实长封顶 ⇒ 正常情况 0 路循环）；COMPOSE_LOOP=all 回退旧行为。
@@ -1267,7 +1398,9 @@ def main():
                         _clip = C.probe_duration(str(p)) or 0.0
                     except Exception:
                         _clip = 0.0
-                    _need = bool(_clip > 0 and _d > _clip + 0.05)
+                    # 2026-09-29：滤镜链要求覆盖 dur + XFADE_DUR(1.5s)，判据必须含过渡余量
+                    # （原判据漏掉 1.5s ⇒ 短素材镜 xfade 吃不满帧 ⇒ framesync 抱末帧冻结）
+                    _need = bool(_clip > 0 and _d + 1.5 > _clip + 0.05)
                 if _need:
                     cmd += ["-stream_loop", "-1", "-i", p]; _n_loop += 1
                 else:
@@ -1318,7 +1451,25 @@ def main():
                             _j = _k + 1
                     _cand.add(min(_j, len(items3) - 1))
             _bounds = [0]
+            # 2026-10-08 修（《一个人的朝圣》金句卡 #4 整卡漏渲）：批次切点若落在某句
+            # 金句的**名义显示窗**内，会把该卡劈成两半——前一批排不下（窗口紧贴批尾，
+            # 剩余 <min_hold）→ 后一批又因 _qloc < -0.3 直接 continue ⇒ 两侧都不画、
+            # 静默丢卡（本次实测：切点 48 落在 q3 名义窗 330.4→342.4 内，整卡消失）。
+            # 故把「切点落在金句名义窗内」的候选剔除（只影响批次边界，不改镜数/镜长）。
+            _qnom = []
+            try:
+                _qnom = [float(_t) for _t in
+                         (VC._quote_times(quotes, composer_text, None, full_dur) or [])]
+            except Exception as _e:
+                print(f"   ⚠️ 金句名义时间轴不可用（批次切点避让跳过）：{_e!r}")
+            _hold_q = 6.0 if full_dur <= 90 else 12.0
+            _q_spans = [(_t - 0.3, _t + _hold_q) for _t in _qnom]
             for _c in sorted(x for x in _cand if 0 < x < len(items3)):
+                _tc = _starts[_c]
+                if any(_a < _tc < _b for _a, _b in _q_spans):
+                    print(f"   ⏭️ 批次切点跳过镜 {_c}（{_tc:.1f}s 落在金句字卡窗内，"
+                          f"防劈卡丢卡）")
+                    continue
                 if _c - _bounds[-1] >= max(8, CHUNK // 2):
                     _bounds.append(_c)
             if _bounds[-1] != len(items3):

@@ -751,6 +751,24 @@ def _place_text_window(want: float, hold: float, busy: list, dur: float,
     return None
 
 
+def _flt_join(*frags):
+    """把若干滤镜片段拼成逗号分隔链：去除片段首尾逗号、丢弃空片段。
+
+    2026-10-08 修：部分片段（p_fout / fade_out）自带前导逗号，
+    若直接用 ",".join(...) 会产出 ",,"（空滤镜名）⇒ ffmpeg 报
+    "Filter not found / No such filter: ''"。跨批裁剪时 p_fin/a_fin 又可能为空，
+    因此统一走本函数归一化。（单张/非裁剪时输出与旧版逐字节一致）
+    """
+    out = []
+    for f in frags:
+        if not f:
+            continue
+        f = f.strip(",")
+        if f:
+            out.append(f)
+    return ",".join(out)
+
+
 def make_filter(plan, audio_dur: float, quotes: list[str],
                 book_title: str, author: str = "", script_text: str = "",
                 audio: str = "", items=None, pure_video=False,
@@ -993,39 +1011,67 @@ def make_filter(plan, audio_dur: float, quotes: list[str],
         # 再由 _qloc = 绝对时间 − _T0 落到本批本地时间（_GDUR==audio_dur 时为旧行为）
         quote_times = _quote_times(quotes, script_text,
                                    audio_chapter_starts, _GDUR)
-        has_cta = "cta" in png_map and audio_dur <= 90
+        # 2026-10-07（005 根治 ·《清欢》#5 漏渲的真根因）：此处 audio_dur 在分块渲染时是
+        # **本批时长**（如 87.0s / 56.5s），≤90 ⇒ has_cta 被误判为 True，导致末句预留、
+        # 「保持到结尾」等 end-of-film 逻辑**在所有分块里全部失效**（整片时长 577.5 的判定才正确）。
+        # 改按整片时长 _GDUR 判定：单批时 _GDUR==audio_dur，行为与旧版一致。
+        has_cta = "cta" in png_map and _GDUR <= 90
         # 2026-09-19（005 补丁回移）：末句升华金句先占片尾窗，否则被前序金句抢走尾巴后丢弃
         # （《一个人的好天气》v1 就是末句「一个人，也会遇上好天气。」整张卡没渲染出来）
         _RESERVED = [None]
-        if quotes and not has_cta and is_final_chunk:
+        # 2026-10-07（005 根治 ·《清欢》末句金句卡**整卡漏渲**）：
+        # 旧式用 audio_dur（=本批时长）算末句预留窗 ⇒ 分块时算不出整片绝对时间；而预留窗一旦
+        # 横跨批次边界（《清欢》519.24→531.24 跨 520.9s），非末批 is_final_chunk=False 直接
+        # 放弃预留（交缝隙排程→被 busy 挤掉），末批又因 _qloc<0 把整卡 continue ⇒ 两侧都不画、
+        # 静默丢卡（无报错）。修法：末句窗一律按**整片绝对时间**（_GDUR）算，再裁剪到本批本地
+        # 窗口；跨批时两侧各画自己那一段（裁剪侧**不淡入/不淡出**，接缝处保持满 alpha ⇒ 无缝）。
+        # 单批（_T0=0、_GDUR==audio_dur）时与原式逐字等价。
+        if quotes and not has_cta:
             _qi = len(quotes) - 1
-            _w = _clip_display_start(quote_times[_qi], audio_dur)
-            if audio_dur - _w <= 9.0:
-                _w = max(0.0, audio_dur - 9.0)
+            _w = _clip_display_start(quote_times[_qi], _GDUR)
+            if _GDUR - _w <= 9.0:
+                _w = max(0.0, _GDUR - 9.0)
             # 2026-09-21 修复（《朱元璋传》130.2s 事故根因）：
             # 原式 `_w + max(2.4, audio_dur-_w-0.3)` 在末句远离片尾时会把占位窗一路撑到片尾
             # （453.91 → 584.12s，盖住整个尾声并与尾声章节卡叠字）。
             # 改为与下方 hold 逻辑同口径：仅当末句天然贴近片尾（≤18s）才允许「保持到结尾」，
             # 否则占位窗 = 标准时长（长版 12s / 短版 6s）。
-            _hold_max = max(2.4, audio_dur - _w - 0.3) if audio_dur - _w <= 18 else (6.0 if audio_dur <= 90 else 12.0)
-            _e = min(audio_dur - 0.3, _w + _hold_max)
-            # 占位窗与已排章节卡做碰撞消解：重叠则放弃占位，交回 _place_text_window 找缝隙（防叠字）
-            _free = all(_e <= s + 1e-6 or _w >= t - 1e-6 for (s, t) in busy)
-            if _e - _w >= 2.4 and _free:
-                _RESERVED[0] = (_w, _e)
-                busy.append((_w, _e))
-                busy.sort()
-                print(f"  🧷 末句金句片尾预留 {_w:.2f} → {_e:.2f}s（占位时长 {_e-_w:.2f}s）")
-            elif _e - _w >= 2.4:
-                print(f"  ⚠️ 末句金句占位窗 {_w:.2f}→{_e:.2f}s 与章节卡重叠 → 放弃占位，改由缝隙排程处理")
+            _hold_max = max(2.4, _GDUR - _w - 0.3) if _GDUR - _w <= 18 else (6.0 if _GDUR <= 90 else 12.0)
+            _e = min(_GDUR - 0.3, _w + _hold_max)
+            _ls = max(0.0, _w - _T0)                 # 裁剪到本批本地时间
+            _le = min(audio_dur, _e - _T0)
+            _clip_head = bool(_w < _T0 - 0.01)       # 窗首在本批之前 ⇒ 本批只画尾段
+            _clip_tail = bool(_e > _T0 + audio_dur + 0.01)   # 窗尾在本批之后 ⇒ 本批只画头段
+            if _le - _ls >= 0.5:
+                # 占位窗与已排章节卡做碰撞消解：重叠则放弃占位，交回 _place_text_window 找缝隙（防叠字）
+                _free = all(_le <= s + 1e-6 or _ls >= t - 1e-6 for (s, t) in busy)
+                if _free:
+                    _RESERVED[0] = (_ls, _le, _clip_head, _clip_tail)
+                    busy.append((_ls, _le))
+                    busy.sort()
+                    _tag = "跨批裁剪" if (_clip_head or _clip_tail) else "整段"
+                    print(f"  🧷 末句金句片尾预留 {_w:.2f} → {_e:.2f}s（整片）｜本批 "
+                          f"{_ls:.2f}→{_le:.2f}s（{_tag}）")
+                else:
+                    print(f"  ⚠️ 末句金句占位窗（本批 {_ls:.2f}→{_le:.2f}s）与章节卡重叠 → 放弃占位，改由缝隙排程处理")
         for qi, q in enumerate(quotes):
             qk = f"quote_{qi}"
+            _is_lastq = (qi == len(quotes) - 1)
             _qloc = (quote_times[qi] if qi < len(quote_times) else 0.0) - _T0
-            if _qloc < -0.3 or _qloc > audio_dur + 0.3:
+            # 末句即便起点落在本批之前，只要预留窗与本批相交就要画（2026-10-07 跨批裁剪修复）
+            if not (_is_lastq and _RESERVED[0] is not None) and (_qloc < -0.3 or _qloc > audio_dur + 0.3):
+                # 2026-10-08 诊断（《一个人的朝圣》q3 整卡漏渲）：非末句的跨批窗不会被裁剪
+                # ⇒ 若上一批也排不下（窗口紧贴批尾）就整卡消失。此处显式告警，便于交付前发现。
+                if _qloc < -0.3 and _qloc + (6.0 if _GDUR <= 90 else 12.0) > 0.5:
+                    print(f"  ⚠️ 金句卡{qi} 名义起点 {_qloc:+.2f}s（批前）且窗跨本批但未裁剪 "
+                          f"→ 本批不画；请检查上一批是否已画（否则整卡漏渲）")
                 continue                      # 分块渲染：该金句不在本批时间窗内
-            is_last = (qi == len(quotes) - 1) and is_final_chunk
+            is_last = _is_lastq and is_final_chunk
             # 短版（≤90s）金句显示 6s（3-4 句字卡不重叠）；长版 12s
-            quote_hold = 6.0 if audio_dur <= 90 else 12.0
+            # 2026-10-08 修（与 2026-10-07 的 has_cta 同类）：分块渲染时 audio_dur 是**本批
+            # 时长**（如 83.5s ≤ 90）⇒ 长片的金句卡被误按短版只显示 6s（同一部片内批间还不一致）。
+            # 改按整片时长 _GDUR 判定：单批时 _GDUR==audio_dur，行为与旧版一致。
+            quote_hold = 6.0 if _GDUR <= 90 else 12.0
             want = _clip_display_start(_qloc, audio_dur)
             # 末句升华金句：线性映射按全长(含片尾 AI 声明 ~6.8s)会把稿末
             # 内容整体后移最多 ~7s，若落在最后 9s 内则拉回声明起点前，
@@ -1037,8 +1083,10 @@ def make_filter(plan, audio_dur: float, quotes: list[str],
                 hold = max(2.4, audio_dur - want - 0.3)
             else:
                 hold = quote_hold
-            if _RESERVED[0] is not None and qi == len(quotes) - 1:
-                placed = _RESERVED[0]        # 末句已预留，直接落地
+            _clip_head = _clip_tail = False
+            if _RESERVED[0] is not None and _is_lastq:
+                placed = _RESERVED[0][:2]    # 末句已预留（可能已按批裁剪），直接落地
+                _clip_head, _clip_tail = _RESERVED[0][2], _RESERVED[0][3]
             else:
                 placed = _place_text_window(want, hold, busy, audio_dur)
             if placed is None:
@@ -1050,10 +1098,13 @@ def make_filter(plan, audio_dur: float, quotes: list[str],
             if placed is None:
                 continue  # 仍无缝隙 → 该句不显示（宁可缺不叠字，但必须在交付说明里报实际张数）
             ts, te = placed
-            if is_last and te >= audio_dur - 0.2 and not has_cta:
-                fade_out = ""  # 保持到结尾
+            # 跨批尾部裁剪（窗在本批之后还有）：不淡出，接缝处保持满 alpha（防批间闪一下）
+            if _clip_tail or (is_last and te >= audio_dur - 0.2 and not has_cta):
+                fade_out = ""      # 跨批接缝 / 保持到结尾：都不淡出
             else:
                 fade_out = f",fade=t=out:st={te-0.8:.2f}:d=0.8:alpha=1"
+            # 跨批头部裁剪（窗在本批之前已开始）：不淡入，本批首帧即满 alpha
+            fade_in_expr = "" if _clip_head else None
             # 2026-09-21（根治 · 005）：超长金句已由 text_layers 拆成
             # quote_i / quote_i_b / quote_i_c … 多张（不再静默丢字）。
             # 这里把**已排好的同一窗口均分**给各张卡、顺序播放；
@@ -1074,16 +1125,23 @@ def make_filter(plan, audio_dur: float, quotes: list[str],
                 else:
                     lbl, out_lbl = f"q{qi}_{pi}", f"p{qi}_{pi}"
                 win_by_name[pname] = (max(0.0, p_ts - 0.2), min(audio_dur, p_te + 0.2))
-                text_parts.append(f"[{png_base+p_idx}:v]format=rgba,"
-                                  f"fade=t=in:st={p_ts+0.5:.2f}:d=0.8:alpha=1{p_fout}[{lbl}]")
+                if fade_in_expr == "" and pi == 0:
+                    p_fin = ""           # 跨批头部裁剪：本批首帧即满 alpha
+                else:
+                    p_fin = f"fade=t=in:st={p_ts+0.5:.2f}:d=0.8:alpha=1"
+                # 2026-10-08 修：跨批时 p_fin 可能为空、p_fout 自带前导逗号
+                # ⇒ 用 _flt_join 归一化（否则产出 ",," ⇒ ffmpeg Filter not found）
+                _p_chain = _flt_join("format=rgba", p_fin, p_fout)
+                text_parts.append(f"[{png_base+p_idx}:v]{_p_chain}[{lbl}]")
                 text_parts.append(f"[{prev_v}][{lbl}]overlay=0:0[{out_lbl}]")
                 prev_v = out_lbl
             # 出处：仅最后一句（与金句同窗，属同一组文字）
-            if is_last and "attribution" in png_map:
+            if (is_last or _clip_head or _clip_tail) and "attribution" in png_map:
                 a_idx = png_map["attribution"]
                 win_by_name["attribution"] = (max(0.0, ts - 0.2), min(audio_dur, te + 0.2))
-                text_parts.append(f"[{png_base+a_idx}:v]format=rgba,"
-                                  f"fade=t=in:st={ts+0.5:.2f}:d=0.8:alpha=1{fade_out}[attr]")
+                a_fin = "" if fade_in_expr == "" else f"fade=t=in:st={ts+0.5:.2f}:d=0.8:alpha=1"
+                _a_chain = _flt_join("format=rgba", a_fin, fade_out)
+                text_parts.append(f"[{png_base+a_idx}:v]{_a_chain}[attr]")
                 text_parts.append(f"[{prev_v}][attr]overlay=0:0[p_attr]")
                 prev_v = "p_attr"
             busy.append((ts, te))

@@ -44,8 +44,8 @@ WORKERS = int(os.environ.get("QC_WORKERS") or (sys.argv[4] if len(sys.argv) > 4 
 #   召回层 qwen3-vl-flash（560px 帧 ≈ ¥0.00011/次）→ 判「可疑」的段再用 qwen-vl-max 复判（≈¥0.00106/次）
 #   阳性对照：2026-09-22 person_part 轴 51 帧逐帧一致（含曾漏检正脸段），本轴沿用同一召回模型；
 #   地域轴判据更细 ⇒ **确认层必须保留**（终态由 max 定，判据线不降级）。
-MODEL = os.environ.get("QC_VL_MODEL", "qwen3-vl-flash")  # 召回层（2026-09-22 起默认 flash）
-CONFIRM_MODEL = os.environ.get("QC_VL_CONFIRM_MODEL", "qwen-vl-max")  # 确认层；"off" 禁用
+MODEL = os.environ.get("QC_VL_MODEL", "qwen3-vl-plus")  # 召回层（2026-10-13 起默认 plus）
+CONFIRM_MODEL = os.environ.get("QC_VL_CONFIRM_MODEL", "off")  # 确认层（2026-10-13 默认 off，与 pool_certify 对齐；"off" 禁用）
 NO_CACHE = bool(os.environ.get("QC_NO_CACHE"))
 CACHE = {}
 hits = {"n": 0}

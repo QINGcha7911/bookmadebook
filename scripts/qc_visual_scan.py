@@ -79,8 +79,8 @@ WORKERS = int(os.environ.get("QC_WORKERS") or (sys.argv[4] if len(sys.argv) > 4 
 #     地域轴/现代轴无今日证据支持撤下 ⇒ 仍保留 qwen-vl-max 确认层，不动。
 #     （另：本轮实测「把 YOLO 命中点追加进 VL 帧集」A/B 逐段 14/14 零改善、成本 +67%；
 #       且 YOLO 是「有人」探测器不是「正脸」探测器 ⇒ 不得参与人脸红线。）
-MODEL = os.environ.get("QC_VL_MODEL", "qwen3-vl-flash")  # 召回层（2026-09-22 起默认 flash；原为 qwen-vl-max）
-_DEFAULT_CONFIRM = "off" if TARGET == "person_part" else "qwen-vl-max"
+MODEL = os.environ.get("QC_VL_MODEL", "qwen3-vl-plus")  # 召回层（2026-10-13 起默认 plus；flash 已下线 404）
+_DEFAULT_CONFIRM = "off" if TARGET == "person_part" else "qwen3-vl-plus"
 CONFIRM_MODEL = os.environ.get("QC_VL_CONFIRM_MODEL", _DEFAULT_CONFIRM)  # 确认层；person_part 默认 off
 API = os.environ.get("QC_VL_API", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
 TMP = Path(f"/tmp/qc_vl_{TARGET}"); TMP.mkdir(exist_ok=True)   # 2026-09-17: 每轴独立临时目录（同轴并发时共用 /tmp/qc_visual 会互相覆盖抽帧，导致问的图与实际采样点不符）

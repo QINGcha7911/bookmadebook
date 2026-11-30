@@ -64,7 +64,45 @@ if tiles:
         sheet.paste(im, ((i%cols)*180, (i//cols)*320))
     sheet.save(OUT/"static_sheet.jpg", quality=88)
     print(f"拼图: {OUT/'static_sheet.jpg'}（{len(tiles)} 格 = 每处首/中/末）")
+# ── 2026-09-29（005）fail-closed 判据（007 定口径）─────────────────────────
+# 合规线：不允许出现 ≥3s 的 <1.0 冻结；字卡/金句卡/片尾声明等「故意静止」段必须由调用方
+# 显式白名单豁免（--exempt "a-b,c-d" 或 --exempt-file），未豁免即 FAIL（exit 1）。
+import argparse as _ap
+_apx = _ap.ArgumentParser(add_help=False)
+_apx.add_argument("--exempt", default="")
+_apx.add_argument("--exempt-file", default="")
+_apx.add_argument("--max-freeze", type=float, default=3.0)
+_ax, _ = _apx.parse_known_args()
+_ex = []
+for _part in (_ax.exempt or "").split(","):
+    if "-" in _part:
+        _a, _b = _part.split("-", 1)
+        try: _ex.append((float(_a), float(_b)))
+        except ValueError: pass
+if _ax.exempt_file:
+    import re as _re
+    for _ln in Path(_ax.exempt_file).read_text(encoding="utf-8").splitlines():
+        _m = _re.match(r"\s*([\d.]+)\s*[-–~]\s*([\d.]+)", _ln)
+        if _m: _ex.append((float(_m.group(1)), float(_m.group(2))))
+def _exempted(a, b):
+    for x, y in _ex:
+        if a + 0.5 >= x and b - 0.5 <= y: return True
+    return False
+_freeze = [(a, b, d) for a, b, d in runs if (b - a) >= _ax.max_freeze and not _exempted(a, b)]
+_exempt_hits = [(a, b, d) for a, b, d in runs if (b - a) >= _ax.max_freeze and _exempted(a, b)]
+print(f"🔎 fail-closed 判据：不允许 ≥{_ax.max_freeze:.1f}s 的冻结（字卡等白名单段除外）")
+for a, b, d in _exempt_hits:
+    print(f"   ⚪ 白名单豁免 {a}–{b}s（{b - a}s，差最小 {d:.3f}）")
+for a, b, d in _freeze:
+    print(f"   ❌ 冻结 {a}–{b}s（{b - a}s，差最小 {d:.3f}）")
+_verdict = "PASS" if not _freeze else "FAIL"
+print(f"MOTION_GATE: {_verdict} ｜ 均值 {sum(diffs)/len(diffs):.3f} ｜ 冻结段 {len(_freeze)} 处"
+      f"（阈值 {_ax.max_freeze:.1f}s）")
 json.dump({"runs":[{"start":a,"end":b,"min_diff":d} for a,b,d in runs],
-           "mean":sum(diffs)/len(diffs),"min":min(diffs),"max":max(diffs)},
+           "mean":sum(diffs)/len(diffs),"min":min(diffs),"max":max(diffs),
+           "max_freeze_allowed":_ax.max_freeze,
+           "freeze_violations":[{"start":a,"end":b,"min_diff":d} for a,b,d in _freeze],
+           "exempt_windows":_ex,"verdict":_verdict},
           open(OUT/"motion.json","w"), ensure_ascii=False, indent=1)
 print("ALLDONE")
+sys.exit(0 if _verdict == "PASS" else 1)

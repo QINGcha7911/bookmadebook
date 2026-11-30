@@ -639,3 +639,166 @@ DashScope 1/2 判 yes）——**素材级门禁给不出结论，因为根本没
   使「两份清单」不再打架；**任何情况下 `--exclude` 都必须显式传操作侧那份**。
 - **教训（第 N+1 次同源）**：`nomad_tent` 与 `conifer_forest_winter`/`reindeer_snow`/`taiga_autumn` 同属**英文泛词抓回的全球旅游 vlog**，
   人脸出现在**镜头中后段**；`pool_certify` 单遍 VL 对本段**漏判**（未列入 face 排除）→ **Haar 预检不可省**。
+
+## 2026-09-29（005·厨房早班）截断件：容器时长 > 解码实长 ⇒ 必须全池隔离
+
+口径：`probe_duration`（容器）不能当"可用画面长度"用；**判据取「容器时长 ∩ 解码实长」**（`compose_scene_map.usable_len()`）。
+截断件会让镜长超过真实可用画面 ⇒ xfade 链吃不满帧 ⇒ framesync 抱末帧 = 成片大段冻结（厨房 v1/v3 实测）。
+
+| 源文件（绝对路径） | 容器时长 | 解码实长 | 缺口 | 处置 |
+|---|---|---|---|---|
+| /mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/book_厨房/japanese_food_cooking/video/04.mp4（= pool_common_china/japanese_food_cooking/video/04.mp4 同一 inode） | 11.03s | **1.71s** | −9.32s | 已入 `book_厨房_excluded.json`；建议全池禁 |
+| /mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/book_厨房/japanese_ramen_bowl/video/05.mp4（同上硬链） | 8.34s | **6.44s** | −1.90s | 同上 |
+
+复核命令：`ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,avg_frame_rate -of csv=p=0 <file>`
+
+### 2026-09-29 家族重筛（005·厨房 B+ ③）新增 2 件截断
+
+| 源文件（绝对路径） | 容器时长 | 解码实长 | 缺口 | 处置 |
+|---|---|---|---|---|
+| /mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/book_厨房/tatami_room_japan/video/01.mp4 | 21.60s | **3.72s** | −17.88s | 已入 `book_厨房_excluded.json`（人脸）；**建议全池禁** |
+| /mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/book_厨房/rice_cooker_kitchen/video/07.mp4 | 68.04s | **7.04s** | −61.00s | 同上（且为现代西式厨房，slug 与内容不符） |
+
+注：这两件在原 ⓪ 预检里只被当"人脸候选"处理，未做时长体检；本轮 ③ 家族重筛补出。
+`usable_len()`（容器 ∩ 解码）已在合成端 fail-closed 拦截（不会再冻），但**选材侧仍应删源**。
+
+### 2026-09-29 晚班《蜗牛食堂》继承池体检（005 · 条件③ 截断件门禁）
+
+判据（007 定）：**可用长度 = min(容器时长, 解码实长)**；`容器 − 解码 > 0.5s` ⇒ 截断件 ⇒ 剔出选材。
+
+| 源文件（绝对路径） | 容器时长 | 解码实长 | 缺口 | 处置 |
+|---|---|---|---|---|
+| /mnt/d/AI软件/GitHub/bookmadebook/assets/scenes/book_蜗牛食堂/japanese_countryside_old_house/video/01.mp4 | 8.33s | **3.40s** | −4.93s | 已入 `book_蜗牛食堂_excluded.json`；**建议从池删除/重抓** |
+
+- 全池实探：候选 **421 段 → 唯一 inode 306 段**（硬链去重）｜截断 **1** 段｜探测失败 0｜占比 0.2%
+- ⚠️ 该段是**全池唯一「仅存于本池」的新件**（link count=1，inode 4503599627591022，mtime 09-29 15:37）——即：**今天唯一新抓的那 1 段，恰好是截断件**；其余 305 段均为既有池硬链继承。
+- 门禁：`scripts/check_truncated_sources.py`（独立 CLI，exit 2）+ `compose_book.py` 每镜对账内嵌检查（违规 exit 2，`COMPOSE_ALLOW_TRUNCATED=1` 才放行）。
+
+### 2026-10-01 早班《在森崎书店的日子》全池截断件体检（005 · 判据同 007 条件③）
+
+判据：**可用长度 = min(容器时长, 解码实长)**；`容器 − 解码 > 0.5s` ⇒ 截断件 ⇒ 剔出选材。
+工具：`scripts/check_truncated_sources.py assets/scenes/book_在森崎书店的日子 --inodes --jobs 6`（exit 2）
+
+| 源文件（绝对路径） | 容器时长 | 解码实长 | 缺口 | 处置 |
+|---|---|---|---|---|
+| assets/scenes/book_在森崎书店的日子/japanese_shrine_quiet/video/01.mp4 | 8.32s | **1.00s** | −7.32s | 已入 `book_在森崎书店的日子_excluded.json`；**建议全池禁** |
+| assets/scenes/book_在森崎书店的日子/japanese_courtyard_garden/video/02.mp4 | 8.32s | **1.80s** | −6.52s | 同上 |
+| assets/scenes/book_在森崎书店的日子/japanese_temple_garden_moss/video/02.mp4 | 8.32s | **1.80s** | −6.52s | 同上 |
+| assets/scenes/book_在森崎书店的日子/bookstore_aisle/video/07.mp4 | 12.51s | **8.96s** | −3.55s | 同上 |
+| assets/scenes/book_在森崎书店的日子/rainy_window_japan/video/07.mp4 | 12.50s | **10.37s** | −2.13s | 同上 |
+
+- 全池实探：候选 **300 段（inode 去重后仍 300）**｜截断 **5** 段｜探测失败 0｜占比 **1.7%**
+- ⚠️ 5 段里有 **3 段同签名**：容器 8.32s / 解码 1.00–1.80s ⇒ 疑同一次抓取工具的同批坏件（建议连同该批其余件复检）
+- 本轮首个 dry-run 只命中 1 段（`japanese_shrine_quiet/01`，因其进了选材）；**全池扫描**才补齐其余 4 段 ⇒ 说明"逐选材撞到才拦"不足以发现坏源，选材前应整池体检
+## 2026-10-02 早班《万物既伟大又渺小》（整池实探 20261002_064056）
+
+| 源文件 | 容器时长 | 解码实长 | 缺口 | 备注 |
+|---|---|---|---|---|
+| assets/scenes/book_万物既伟大又渺小/horse_stable_straw/video/02.mp4 | 34.88s | **27.5s** | −7.38s | 全池扫描命中 |
+| assets/scenes/book_万物既伟大又渺小/sheep_pasture_meadow/video/04.mp4 | 16.67s | **12.17s** | −4.50s | 全池扫描命中 |
+| assets/scenes/book_万物既伟大又渺小/sheep_flock_meadow/video/04.mp4 | 16.68s | **13.38s** | −3.30s | 全池扫描命中 |
+| assets/scenes/book_万物既伟大又渺小/barn_cat_kitten_hay/video/04.mp4 | 8.33s | **6.17s** | −2.16s | 全池扫描命中 |
+| assets/scenes/book_万物既伟大又渺小/english_garden_flowers/video/06.mp4 | 59.9s | **59.0s** | −0.90s | 全池扫描命中 |
+
+- 全池实探：候选 **369 段（inode 去重后 353）**｜截断 **5** 段｜探测失败 0｜占比 **1.4%**
+- 本轮首个 dry-run 只撞到 2 段（`horse_stable_straw/02`、`barn_cat_kitten_hay/04`）；**全池扫描**才补齐另 3 段
+  （`sheep_pasture_meadow/04`、`sheep_flock_meadow/04`、`english_garden_flowers/06`）⇒ 再次印证：选材前必须整池体检。
+- 其中 `sheep_pasture_meadow/04` 与 `sheep_flock_meadow/04` 同签名（容器 16.6x s）⇒ 疑同批坏件。
+
+- [丙档·截断件] book_遥远的向日葵地/sheep_pasture_meadow/04.mp4、barn_cat_kitten_hay/04.mp4（容器时长 > 解码实长 >0.5s，2026-10-05 早班 compose dry-run fail-closed）
+
+- [丙档·截断件] book_记一忘三二/barn_cat_kitten_hay/04.mp4（容器 8.33s / 解码实长 6.17s / 缺口 −2.16s，2026-10-05 晚班 compose dry-run fail-closed 命中） — 该 inode 与 book_万物既伟大又渺小、book_遥远的向日葵地 同源坏件，随本书池再次出现
+
+- [丙档·截断件] book_记一忘三二 整池扫描（inodes 去重后实探 387 段，占比 1.8%）命中 8 段：clothes_drying_balcony/01(−26.32s)、sheep_pasture_meadow/04(−4.50s)、chinese_water_wheel/03(−3.38s)、sheep_flock_meadow/04(−3.30s)、chinese_rural_kitchen_stove/02(−3.23s)、loess_plateau_china/05(−2.70s)、barn_cat_kitten_hay/04(−2.17s)、chinese_rural_kitchen_stove/08(−1.65s)（2026-10-05 晚班 check_truncated_sources.py --inodes 全池扫描）
+
+- [丙档·截断件] book_借山而居 整池快扫（实探 820 段，占比 0.85%）命中 7 段：barn_cat_kitten_hay/04(−2.13s)、chinese_adobe_house_courtyard/08(−1.84s)、chinese_rural_kitchen_stove/02(−3.13s)、chinese_rural_kitchen_stove/08(−1.60s)、chinese_water_wheel/03(−3.25s)、sheep_flock_meadow/04(−3.25s)、sheep_pasture_meadow/04(−4.47s)（2026-10-06 早班 快扫 last_pts 判据；已全部入 book_借山而居_excluded.json）
+  · 其中 barn_cat_kitten_hay/04、sheep_pasture_meadow/04、sheep_flock_meadow/04、chinese_water_wheel/03、chinese_rural_kitchen_stove/02、chinese_rural_kitchen_stove/08 与 2026-10-05《记一忘三二》《遥远的向日葵地》《万物既伟大又渺小》同源坏件 → **建议按 inode 全池拉黑**
+  · 首个 dry-run 只撞到 chinese_adobe_house_courtyard/08 一段；整池快扫才补齐其余 6 段 ⇒ 再次印证：选材前必须整池体检
+
+- [丙档·截断件] book_日日是好日 整池快扫（实探 302 段，占比 2.0%）命中 6 段（2026-10-07 21:xx 备稿班 check_truncated_sources.py --inodes 全池扫描）：
+  · jp_candle_flame_dark/01.mp4（容器 15.36s / 解码实长 2.17s / 缺口 −13.19s）inode=1407374883777082 md5=33fd3987c139aca05b0e7fc475dcae60
+  · japanese_food_cooking/04.mp4（容器 11.03s / 解码实长 1.71s / 缺口 −9.32s）inode=1407374883777044 md5=79b246bd19eed295dfc3384bd5797b8e
+  · japanese_shrine_quiet/01.mp4（容器 8.32s / 解码实长 1.00s / 缺口 −7.32s）inode=1407374883791600 md5=e91ab6fdfab7145f73fb5fe46fbb88fa
+  · japanese_courtyard_garden/02.mp4（容器 8.32s / 解码实长 1.80s / 缺口 −6.52s）inode=1407374883791565 md5=9df31ca5546599ca63df5929f90f557f
+  · japanese_temple_garden_moss/02.mp4（容器 8.32s / 解码实长 1.80s / 缺口 −6.52s）inode=3659174697476388 md5=bc1cfb04995cbbbc238cc60fc64b6cfe
+  · japanese_ramen_bowl/05.mp4（容器 8.34s / 解码实长 6.44s / 缺口 −1.90s）inode=1407374883777042 md5=e499998e8918272719fb70b70d842b0f
+  · 其中 japanese_shrine_quiet/01 与 2026-10-02《万物既伟大又渺小》同源坏件（该 inode 再次出现）→ 建议按 inode 全池拉黑
+  · 本轮 dry-run 只撞到 3 段，整池扫描补齐另 3 段 ⇒ 再次印证：选材前必须整池体检
+
+- [丙档·截断件] book_一个人的朝圣 整池扫描（按 inode 去重后实探 461 段，占比 1.9%）命中 9 段（2026-10-08 晚班 check_truncated_sources.py --inodes）：
+  · morning_mist_field_sunrise/08.mp4（容器 34.03s / 解码 16.12s / 缺 −17.91s）
+  · english_countryside_footpath/04.mp4（33.37 / 26.93 / −6.44）
+  · english_village_cottage_lane/03.mp4（25.00 / 18.77 / −6.23）
+  · sheep_pasture_meadow/04.mp4（16.67 / 12.17 / −4.50）
+  · sheep_flock_meadow/04.mp4（16.68 / 13.38 / −3.30）
+  · rain_window_countryside/03.mp4（8.33 / 6.13 / −2.20）
+  · english_moorland_heather/02.mp4（8.34 / 6.97 / −1.37）
+  · english_garden_flowers/06.mp4（59.90 / 59.00 / −0.90）
+  · mountain_stream_rocks/06.mp4（10.37 / 9.83 / −0.53）
+  · 已全部入 book_一个人的朝圣_excluded.json（共 49 条）。其中 sheep_pasture_meadow/04、sheep_flock_meadow/04、english_garden_flowers/06 与 2026-10-05《记一忘三二》《遥远的向日葵地》《万物既伟大又渺小》同源坏件 → **建议按 inode 全池拉黑**。
+  · 教训：本书 dry-run 只撞到 4 段；**官工具 --inodes 全池复扫补齐另 5 段**（含我自写快扫漏掉的 2 段）⇒ 选材前一律用官方 check_truncated_sources.py 整池扫，勿只靠 dry-run 命中。
+
+
+## 2026-10-08《杜甫传》截断件（全池扫描命中 10 段）
+- `book_杜甫传/morning_mist_field_sunrise/08.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/chinese_village_dirt_road/01.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/horse_stable_straw/02.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/river_reeds_wind/04.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/chinese_water_wheel/03.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/loess_plateau_china/05.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/rain_window_countryside/03.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/chinese_adobe_house_courtyard/08.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/rain_on_river_water/03.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+- `book_杜甫传/mountain_stream_rocks/06.mp4` —— [丙档·截断件] 容器−解码 >0.5s（2026-10-08 全池扫描 869 段命中 10）
+
+- [丙档·截断件] book_窗边的小豆豆 全池快扫（实探 316 段）命中 11 段（2026-10-12 06:32 007 早班 check_truncated_sources.py --inodes）：
+  · autumn_leaves_japan/08.mp4（容器 4.171s / 解码实长 -1.0s / 缺口 −Nones）inode=844424930513097 md5=8e1813b032d4073410bd816f8b4abc7f
+  · japanese_moss_garden/03.mp4（容器 33.278s / 解码实长 29.251s / 缺口 −4.027s）inode=844424930512624 md5=233732589a0ae870141d1ac7c2321d0e
+  · japanese_riverside_walk/02.mp4（容器 37.5s / 解码实长 36.55s / 缺口 −0.95s）inode=844424930512240 md5=0eebb166467b045d994b1a76622d0ad8
+  · japanese_rural_train_station/09.mp4（容器 10.417s / 解码实长 5.708s / 缺口 −4.708s）inode=844424930512143 md5=58df13e241b0fd41c4dac640ba207c78
+  · japanese_stone_lantern/01.mp4（容器 33.278s / 解码实长 26.323s / 缺口 −6.955s）inode=844424930512543 md5=f42f6b53e8784d5c14c84cfd8bc22db5
+  · japanese_stone_water_basin/04.mp4（容器 8.333s / 解码实长 5.7s / 缺口 −2.633s）inode=844424930512617 md5=5cabb4e4c90e794470333a91bb878c5f
+  · japanese_temple_gate/03.mp4（容器 20.565s / 解码实长 18.669s / 缺口 −1.896s）inode=844424930512225 md5=47be3eb00b9301d81a4eca836bc20b2e
+  · japanese_wooden_bridge/09.mp4（容器 21.788s / 解码实长 19.52s / 缺口 −2.269s）inode=844424930512496 md5=ef15c74f5b7c12c069d22b009fe96ae5
+  · japanese_zen_garden_gravel/05.mp4（容器 15.39s / 解码实长 13.847s / 缺口 −1.543s）inode=844424930512476 md5=51e4543669bbc446b28413327e80b6c2
+  · sunlight_tree_leaves/08.mp4（容器 57.108s / 解码实长 26.56s / 缺口 −30.548s）inode=1125899907222658 md5=3911f2f66867d45f1c0982b95fdd69c1
+  · wildflower_meadow_grass/08.mp4（容器 16.416s / 解码实长 10.511s / 缺口 −5.906s）inode=844424930512516 md5=184179153643d03d90c0c8b13f9c1a3a
+  · 来源：compose_book dry-run 撞 NAL/partial → 全池快扫补齐；硬缺陷（坏帧/漏帧），不得入片
+
+---
+
+## 2026-10-14 晚班《积存时间的生活》新查获：自然正脸 / 和服污染目录（池门禁不拦！）
+
+> **口径提醒（关键）**：2026-10-06 起 `pool_gate`/`pool_certify` 的 **face 轴语义已改为「畸形/错乱人脸」**，
+> **自然正脸（含清晰正脸）不再拦** → 下列目录在常驻池台账里 verdict=**clean**，**池门禁完全挡不住**。
+> 唯一可靠拦截层 = **渲染前 `pre_render_face_check.py`（Haar）+ 逐段源素材 VL 复核**（本班实测拦下 8 处）。
+
+**同源污染源（同一名"橙白花纹和服女子"素材，跨多目录复用）**——整类应回避：
+- `japanese_tatami_room/`（**整目录 5/5 全废**）：03 侧脸清晰+和服｜05 侧脸+和服｜06 **女子正脸清晰**+和服（点茶）｜08 人脸清晰+和服｜10 两人侧脸清晰
+- `japanese_kitchen_utensils/06.mp4`：和服者点茶（**无人脸但和服命中**，2026-10-13 禁和服新规 fail-closed）
+- `japanese_shoji_paper_window/01.mp4`：侧脸清晰（橙袍女子）
+- `japanese_apartment_interior/01.mp4`：侧脸清晰+橙白花纹和服
+- `japanese_paper_screen/03.mp4`：剪影可见传统服饰轮廓与发型（和服轴 fail-closed）
+- `bamboo_forest_japan/05.mp4`（**唯一可用段，整目录废**）：两人清晰可辨（含日式长袍）
+- `japanese_garden_tree/07.mp4`：**两人穿日式传统服饰、五官清晰可见**（女子绿袍红腰带+男子黑衣坐地）
+- `japanese_engawa_veranda/08.mp4`：女子侧脸清晰大特写（占画面 2/3）
+
+**判据备忘**：`qwen3-vl-plus` 可用；`qwen-vl-max` / `qwen-vl-max-latest` / `qwen2.5-vl-72b-instruct` 在本账号返回 **404/403**（不可用）。
+采样密度陷阱再次验证：**Haar 单遍会漏**（`japanese_engawa_veranda/08` 的 Haar crop 裁决未报，靠 007 逐目录 4-5 帧 VL 扫描才捞出）
+⇒ **必须"Haar 预检 + 逐目录多帧 VL"双轨**，只跑一条都会漏。
+
+- [2026-10-15 005] 银河铁道之夜 截断源（容器>解码实长）: japanese_wheat_grass_wind/01.mp4, japanese_grass_hillside_night/05.mp4, milky_way_galaxy_timelapse/04.mp4
+
+- [2026-10-16 007 早班] 山之四季 截断源（容器>解码实长，dry-run 撞出）: japanese_forest_morning_mist/03.mp4（容器 16.68s／解码实长 15.42s，缺口 -1.27s）
+| 2026-10-16 | book_今日店休/n3_garden_stone_lantern/02.mp4 | 容器 16.64s / 解码实长 10.32s（截断 −6.32s） | 已入 book_今日店休_excluded.json | 005 晚班 compose dry-run 撞出 |
+| 2026-10-16 | book_今日店休/n3_bamboo_path/02.mp4 | 容器 18.02s / 解码实长 14.26s（缺口 −3.76s） | 已入 excluded | 005 全池 decode 体检 |
+| 2026-10-16 | book_今日店休/n3_rain_window_night/04.mp4 | 容器 12.77s / 解码实长 9.30s（缺口 −3.47s） | 已入 excluded | 005 全池 decode 体检 |
+| 2026-10-16 | book_今日店休/n3_shrine_stone_path/03.mp4 | 容器 54.17s / 解码实长 53.47s（缺口 −0.70s） | 已入 excluded | 005 全池 decode 体检 |
+- 雅舍谈吃/night_sky_moon_clouds/05.mp4 — 容器 33.03s / 解码实长 30.80s（截断 2.23s），2026-10-19 早班 dry-run 门禁拦截
+- 2026-10-20 book_查令十字街84号/bookstore_aisle_shelves/07.mp4：容器 12.51s／解码实长 8.96s（截断 −3.55s），已入该书 excluded。
+
+## [丙档·截断件] 2026-10-20《苏东坡传》备稿班解码体检抓出（pool_common_china 内同 inode 坏件，跨书禁用）
+- `chinese_rural_kitchen_stove/video/02.mp4` —— ffmpeg 解码报 Invalid NAL unit size / missing picture（抓取中断半截件）
+- `chinese_rural_kitchen_stove/video/08.mp4` —— ffmpeg 解码报 Invalid NAL unit size / missing picture（抓取中断半截件）
+- `night_sky_moon_clouds/video/05.mp4` —— ffmpeg 解码报 Invalid NAL unit size / missing picture（抓取中断半截件）
+- `rain_on_river_water/video/03.mp4` —— ffmpeg 解码报 Invalid NAL unit size / missing picture（抓取中断半截件）

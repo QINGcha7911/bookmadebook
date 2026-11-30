@@ -20,7 +20,7 @@
       --base assets/scenes/book_莫斯科绅士/grand_hotel_lobby_marble/video/01.mp4 \
       --out /tmp/cover_v1.jpg
 """
-import argparse, json, subprocess, sys, tempfile, os, warnings
+import argparse, json, re, subprocess, sys, tempfile, os, warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -37,6 +37,17 @@ FALLBACK_REG  = "/mnt/c/Windows/Fonts/msyh.ttc"
 
 EXCLUDE = set()
 
+# ── 折行硬门（007 · 2026-10-08 第 3 次返工后写死为断言；不过 ⇒ exit2）──
+PUNCT = set("，。！？、；：,.!?;:")
+LATIN = re.compile(r"[A-Za-z0-9]")
+# 高频双字/三字词（用于检出 CJK「断词」：折行把一个词劈成两半）
+WORD2 = set("""决定 我们 他们 你们 她们 自己 什么 怎么 因为 所以 但是 可是 如果 虽然 已经 一直
+现在 时候 知道 觉得 东西 事情 地方 一样 一起 一个 不是 就是 还是 也是 没有 只有 可以 应该
+必须 需要 开始 结束 最后 然后 突然 慢慢 轻轻 静静 终于 忽然 原来 其实 真的 好像 仿佛 生活
+人生 世界 时间 心里 眼前 身边 远方 路上 老人 出发 走路 走上 走了 走着 英里 六十 十五
+个人 朝圣 离世 清欢""".split())
+WORD3 = set("""一个人 一辈子 六十五 二十年 目的地 一路上 有时候 那一天 那些年""".split())
+
 
 def load_exclude(path: str = ""):
     """读 <书>_excluded.json，得到 {目录/文件名} 集合（自动纠正常见的 video/ 多一层写法）。"""
@@ -45,11 +56,14 @@ def load_exclude(path: str = ""):
         return
     f = Path(path)
     if not f.exists():
-        return
+        sys.exit(f"[ERR] 排除清单不存在：{f}\n"
+                 "      ⛔ fail-closed：没有排除清单就不许出图（避免零排除把真人正脸/现代物选进封面）\n"
+                 "      确实要跳过排除请显式加 --exclude none")
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
-    except Exception:
-        return
+    except Exception as e:
+        sys.exit(f"[ERR] 排除清单解析失败：{f}（{e}）\n"
+                 "      ⛔ fail-closed：解析不了就当失败，不许静默零排除")
     keys = set()
     if isinstance(data, dict):
         for k, v in data.items():
@@ -213,6 +227,136 @@ def wrap_cjk(text: str, font: ImageFont.FreeTypeFont, max_w: int) -> list:
     return lines
 
 
+def fold_violations(lines: list, hook: str = "") -> list:
+    """折行硬门判据（四条必须同时满足）：
+      ① 标点不落行首 ② 标点不独占一行 ③ 无孤立单字 ④ 不断词（CJK 词 / 拉丁词 / 数字串）
+    返回违规描述列表；空列表 = 合规。make_cover.build() 会据此 exit2，不许出图。
+    """
+    bad = []
+    for i, ln in enumerate(lines, 1):
+        if not ln:
+            continue
+        if ln[0] in PUNCT:
+            bad.append(f"行{i} 以标点「{ln[0]}」开头 → 标点落行首")
+        if all(ch in PUNCT for ch in ln):
+            bad.append(f"行{i} 整行只有标点「{ln}」 → 标点独占一行")
+        cjk = [ch for ch in ln if "\u4e00" <= ch <= "\u9fff"]
+        if len(ln) == 1 and (cjk or ln[0] in PUNCT):
+            bad.append(f"行{i} 孤立单字「{ln}」")
+        if len(ln) == 1 and not cjk and LATIN.match(ln):
+            bad.append(f"行{i} 孤立单字符「{ln}」")
+    for i in range(len(lines) - 1):
+        l, r = lines[i], lines[i + 1]
+        if not (l and r):
+            continue
+        if LATIN.match(l[-1]) and LATIN.match(r[0]):
+            bad.append(f"行{i+1}↔行{i+2} 折行切断拉丁词/数字「…{l[-3:]}」/「{r[:3]}…」")
+        if (l[-1] + r[0]) in WORD2:
+            bad.append(f"行{i+1}↔行{i+2} 折行劈开两字词「{l[-1]}|{r[0]}」⇒ 断词")
+        if len(l) >= 2 and (l[-2:] + r[0]) in WORD3:
+            bad.append(f"行{i+1}↔行{i+2} 折行劈开三字词「{l[-2:]}|{r[0]}」⇒ 断词")
+        if len(r) >= 2 and (l[-1] + r[:2]) in WORD3:
+            bad.append(f"行{i+1}↔行{i+2} 折行劈开三字词「{l[-1]}|{r[:2]}」⇒ 断词")
+    for run in re.findall(r"\d{2,}", hook or ""):
+        if not any(run in ln for ln in lines):
+            bad.append(f"数字串 {run} 被折行拆开 ⇒ 断词")
+    return bad
+
+
+def _font_bold(size: int):
+    try:
+        return ImageFont.truetype(FONT_BOLD, size)
+    except Exception:
+        return ImageFont.truetype(FALLBACK_BOLD, size)
+
+
+def pick_hook_font(hook: str, w: int, h: int, ratio_hi: float = 0.085,
+                   ratio_lo: float = 0.080, start_px: int = 0):
+    """按 ratio_hi 起逐级下探到 ratio_lo（画面高 8% 为下限），取第一个折行合规的字号。
+    全区间都不合规 ⇒ exit2（宁可不交，也不交断词版）。"""
+    hi = start_px or int(h * ratio_hi)
+    lo = max(110, int(h * ratio_lo))
+    if hi < lo:
+        hi = lo
+    for size in range(hi, lo - 1, -1):
+        font = _font_bold(size)
+        lines = wrap_balanced(hook, font, int(w * 0.86))
+        if not fold_violations(lines, hook):
+            if size != hi:
+                print(f"[INFO] 折行硬门：{hi}px 会劈开词 ⇒ 自动降到 {size}px"
+                      f"（画面高 {size / h * 100:.2f}%，下限 8%）")
+            return font, lines, size
+    font = _font_bold(hi)
+    lines = wrap_balanced(hook, font, int(w * 0.86))
+    print(f"[EXIT2] 折行硬门不过：{hi}px→{lo}px 全部断词/孤立字 ⇒ 不得出图 ✗")
+    for b in fold_violations(lines, hook):
+        print("    ✗ " + b)
+    sys.exit(2)
+
+
+def ink_bands(img, y0: int, y1: int, thr: int = 230, min_px: int = 12, gap: int = 6):
+    """在画面 [y0,y1) 区间按行统计"近白墨迹"像素，聚成行带。
+    用于出图后断言：**渲染出来的**行数/行位必须与折行结果一致（不信折行函数自报）。"""
+    px = img.convert("RGB").load()
+    w = img.width
+    bands, cur, last = [], None, None
+    for y in range(max(0, y0), min(img.height, y1)):
+        c = 0
+        for x in range(0, w, 2):
+            r, g, b = px[x, y]
+            if r > thr and g > thr and b > thr:
+                c += 1
+        if c >= min_px:
+            if cur is None:
+                cur = y
+            last = y
+        elif cur is not None and y - last > gap:
+            bands.append((cur, last))
+            cur = None
+    if cur is not None:
+        bands.append((cur, last))
+    return bands
+
+
+def assert_rendered(img, lines, h: int, font=None):
+    """出图断言（007 · 2026-10-08）：**看渲染出来的像素**，不信折行函数自报。
+      ① 钩子区墨迹行带数 == 折行行数
+      ② 每行墨迹宽度 ≈ 该行文字应有宽度（±12%＋描边容差）
+          —— 若把 5+9 渲染成了 7+7，行1宽度会从 ~595px 变 ~854px，直接 exit2
+    """
+    bands = ink_bands(img, int(h * 0.50), int(h * 0.86))
+    rgb = img.convert("RGB")
+    px = rgb.load()
+    ok = len(bands) == len(lines)
+    items = []
+    for i, (a, b) in enumerate(bands):
+        x0, x1 = None, None
+        for y in range(a, b + 1):
+            for x in range(rgb.width):
+                r, g, bl = px[x, y]
+                if r > 230 and g > 230 and bl > 230:
+                    if x0 is None or x < x0:
+                        x0 = x
+                    if x1 is None or x > x1:
+                        x1 = x
+        wid = 0 if x0 is None else x1 - x0 + 1
+        exp = int(font.getlength(lines[i])) if (font and i < len(lines)) else 0
+        flag = ""
+        if exp:
+            # 墨迹宽 ≤ 该行应有宽度（超了 = 这行字比计划多 ⇒ 折行与渲染两张皮）
+            # 下界放宽到 5 折：行尾标点/字身留白会让墨迹明显窄于 advance width
+            if wid > exp * 1.10 + 24 or wid < exp * 0.50:
+                flag = f" ≠ 应为≈{exp}px ✗"
+                ok = False
+        items.append(f"行{i+1} y={a}-{b}（{b - a + 1}px）墨迹宽 {wid}px{flag}")
+    print("[出图断言·墨迹行带] " + " | ".join(items))
+    if not ok:
+        print(f"[EXIT2] 出图断言不过：渲染行数 {len(bands)}（应 {len(lines)}）或行宽与折行不符"
+              f" ⇒ 折行与渲染两张皮，不得交付 ✗")
+        sys.exit(2)
+    return bands
+
+
 def draw_text_block(d, xy, lines, font, fill, line_gap=18, anchor_x="left", outline=3):
     x, y = xy
     asc, desc = font.getmetrics()
@@ -240,7 +384,7 @@ def badge(d, xy, text, font):
     d.text((x - bw + pad_x, y - bh + pad_y), text, font=font, fill=(255, 255, 255, 235))
 
 
-def build(base_img, book, author, hook, w, h, out_path, hook_ratio=0.085):
+def build(base_img, book, author, hook, w, h, out_path, hook_ratio=0.085, also_png=False):
     img = crop_fill(base_img, w, h).convert("RGBA")
 
     # 渐变遮罩
@@ -249,10 +393,10 @@ def build(base_img, book, author, hook, w, h, out_path, hook_ratio=0.085):
     img = Image.alpha_composite(img, ov)
 
     d = ImageDraw.Draw(img)
-    # 字号：钩子 ≥ 画面高 8%
-    hook_size = max(110, int(h * hook_ratio))
+    # 字号：钩子 ≥ 画面高 8%；折行不合规自动降级，仍不合规 ⇒ exit2
+    f_hook, lines, hook_size = pick_hook_font(
+        hook, w, h, ratio_hi=hook_ratio, start_px=int(h * hook_ratio))
     try:
-        f_hook = ImageFont.truetype(FONT_BOLD, hook_size)
         f_book = ImageFont.truetype(FONT_BOLD, int(h * 0.032))
         f_auth = ImageFont.truetype(FONT_REG, int(h * 0.023))
         f_badge = ImageFont.truetype(FONT_REG, int(h * 0.017))
@@ -263,7 +407,6 @@ def build(base_img, book, author, hook, w, h, out_path, hook_ratio=0.085):
         f_badge = ImageFont.truetype(FALLBACK_REG, int(h * 0.017))
 
     # 钩子（大字，靠下 1/4）
-    lines = wrap_balanced(hook, f_hook, int(w * 0.86))
     asc, desc = f_hook.getmetrics()
     block_h = len(lines) * (asc + desc + int(hook_size * 0.16))
     y0 = int(h * 0.70) - block_h // 2
@@ -279,8 +422,12 @@ def build(base_img, book, author, hook, w, h, out_path, hook_ratio=0.085):
     # 右下角标
     badge(d, (w * 0.95, h - int(h * 0.022)), "AI 生成内容", f_badge)
 
-    img.convert("RGB").save(out_path, "JPEG", quality=92, optimize=True)
-    return out_path
+    rgb = img.convert("RGB")
+    bands = assert_rendered(rgb, lines, h, font=f_hook)
+    rgb.save(out_path, "JPEG", quality=92, optimize=True)
+    if also_png:
+        Path(out_path).with_suffix(".png").save if False else rgb.save(str(Path(out_path).with_suffix(".png")), "PNG", optimize=True)
+    return out_path, bands
 
 
 def main():
@@ -291,6 +438,10 @@ def main():
     ap.add_argument("--base", required=True, help="底图或视频路径")
     ap.add_argument("--out", required=True, help="主版输出路径（3:4）")
     ap.add_argument("--also-916", action="store_true", help="同时输出 9:16 兼容版")
+    ap.add_argument("--also-png", action="store_true",
+                    help="同时输出同源 PNG（避免检查方拿到旧 PNG 当交付件对照）")
+    ap.add_argument("--hook-size", type=int, default=0,
+                    help="钩子字号（px）覆盖；默认按画面高 8.5%%。窄钩子折行放不下时可微调（≥画面高 8%%）")
     ap.add_argument("--exclude", default="auto",
                     help="排除清单 json；默认 auto = assets/scenes/book_<书名>_excluded.json")
     a = ap.parse_args()
@@ -300,21 +451,33 @@ def main():
                   Path(__file__).resolve().parent.parent / "assets/scenes" / f"book_{a.book}_excluded.json"):
             if c.exists():
                 a.exclude = str(c); break
-    if a.exclude and a.exclude != "auto":
+    if a.exclude == "none":
+        print("[WARN] --exclude none：本次**显式跳过排除清单** ⚠️ 封面可能选到被排除的帧（真人正脸/现代物）")
+    elif a.exclude and a.exclude != "auto":
         load_exclude(a.exclude)
-        print(f"[INFO] 排除清单 {len(EXCLUDE)} 条 ← {a.exclude}")
+    else:
+        sys.exit("[ERR] 排除清单 auto 未找到：assets/scenes/book_<书名>_excluded.json 两个候选路径都不存在\n"
+                 "      ⛔ fail-closed：找不到排除清单就不许出图（否则静默零排除）\n"
+                 "      确实要跳过排除请显式加 --exclude none")
+
+    print(f"[INFO] 排除清单 {len(EXCLUDE)} 条 ← {a.exclude}")
 
     if len(a.hook) > 16:
         print(f"[WARN] 钩子 {len(a.hook)} 字，超过建议的 14 字，缩略图可读性下降")
 
+    hook_ratio = 0.085
+    if a.hook_size:
+        if a.hook_size < int(H * 0.08):
+            print(f"[WARN] --hook-size {a.hook_size}px < 画面高 8%（{int(H*0.08)}px）⚠ 缩略图可读性下降")
+        hook_ratio = a.hook_size / H
     base_img = load_frame(a.base)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(base_img, a.book, a.author, a.hook, W, H, out)
-    print(f"[OK] 3:4 主版 → {out}  ({W}×{H})")
+    _, bands = build(base_img, a.book, a.author, a.hook, W, H, out, hook_ratio=hook_ratio, also_png=a.also_png)
+    print(f"[OK] 3:4 主版 → {out}  ({W}×{H})  墨迹行带 {len(bands)} 行")
     if a.also_916:
         o9 = out.with_name(out.stem + "_916.jpg")
-        build(base_img, a.book, a.author, a.hook, W9, H9, o9)
+        build(base_img, a.book, a.author, a.hook, W9, H9, o9, hook_ratio=hook_ratio)
         print(f"[OK] 9:16 兼容版 → {o9}  ({W9}×{H9})")
 
 

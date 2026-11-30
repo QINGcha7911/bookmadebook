@@ -41,7 +41,16 @@ def load_suspects(pool: Path):
     """汇总所有门禁报告的可疑项 → {(目录, 文件名): [命中的轴...]}"""
     sus = defaultdict(set)
     src = {}
-    for f in sorted(pool.glob("_qc_*report*.json")) + sorted(pool.glob("_qc_person_hits.json")):
+    files = sorted(pool.glob("_qc_*report*.json")) + sorted(pool.glob("_qc_person_hits.json"))
+    # ★ 2026-10-15 007-B 修 fail-open（《有鹿来》备稿班踩到）：
+    #   原逻辑只 glob *_report*.json；若池里只有【裸台账】_qc_pool_certify.json（无 report 副本），
+    #   循环体一次都不执行 ⇒ sus 为空 ⇒ 上层打印"未发现可疑项" ⇒ 静默放行（fail-open）。
+    #   改为：无 report 时退用裸台账（其 verdict ∈ {clean, modern, non_japan, face...}）。
+    if not files:
+        _ledger = pool / "_qc_pool_certify.json"
+        if _ledger.exists():
+            files = [_ledger]
+    for f in files:
         try:
             d = json.load(open(f, encoding="utf-8"))
         except Exception:
@@ -53,6 +62,10 @@ def load_suspects(pool: Path):
             if isinstance(v, dict):
                 hit = (v.get("verdict") == "suspect") or bool(v.get("suspect")) \
                       or (v.get("yes", 0) > 0 and v.get("verdict") != "ok")
+                # ★ 2026-10-15 007-B：裸台账兜底 —— _qc_pool_certify.json 的 verdict
+                #   是 clean/modern/non_japan/face 等池级判定，非 clean/ok 即视为可疑。
+                if not hit and v.get("verdict") not in (None, "clean", "ok"):
+                    hit = True
             elif isinstance(v, (int, float)):
                 hit = v > 0
             elif isinstance(v, list):
@@ -95,7 +108,15 @@ def main():
 
     sus, src = load_suspects(pool)
     if not sus:
-        print(f"✅ 未发现任何门禁报告的可疑项（{pool}）"); return 0
+        # ★ 2026-10-15 007-B 修 fail-open：区分「源为空」与「根本没有源」。
+        #   没有任何池级台账 ⇒ 视为【未跑】⇒ 返回 3，不得当作通过。
+        _srcs = (list(pool.glob("_qc_*report*.json")) + list(pool.glob("_qc_person_hits.json"))
+                 + list(pool.glob("_qc_pool_certify.json")))
+        if not _srcs:
+            print(f"❌ 未找到任何池级门禁台账（_qc_*report*.json / _qc_pool_certify.json）"
+                  f"⇒ 【未跑】，不得当通过：{pool}")
+            return 3
+        print(f"✅ 已读 {len(_srcs)} 个门禁源，无可疑项（{pool}）"); return 0
 
     # 目录统计
     per_dir = defaultdict(lambda: {"total": 0, "sus": 0, "axes": set()})

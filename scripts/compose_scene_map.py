@@ -37,6 +37,7 @@ os.chdir(_ORIG_CWD)                    # 恢复工作目录（相对路径参数
 
 SHOT_LEN = float(__import__("os").environ.get("QY_SHOT_LEN", "7.0"))          # 目标单镜头时长（调度要求 ~7s）
 MIN_MOTION = 2.0        # 0.5s 帧差下限：低于此判为静止镜头，弃用（白名单池经 2.0 校准，各章均无重复）
+XFADE_MARGIN = 1.5      # 2026-09-29：与 video_composer.XFADE_DUR 对齐——每镜素材必须能覆盖「镜长+过渡」
 CHAPTER_MARKER = re.compile(r"^\s*【画面[:：]")   # 章节起点标记（成组出现）
 MARKER_LINE = re.compile(r"^\s*【[^】]+】\s*$")
 
@@ -148,15 +149,62 @@ def chapter_dirs(chapter_label: str, dirs: list, lines: list, st: int, en: int) 
     return list(dirs)
 
 
+_USABLE_CACHE = {"path": None, "d": {}}
+
+
+def usable_len(path: str) -> float:
+    """镜次可用画面长度 = min(容器时长, 解码实长)。
+
+    ⚠️ 2026-09-29（005）冻结根因第二源：池里存在**截断件**——容器声明 11.03s，
+    实际只有 1.71s 可解码帧（`japanese_food_cooking/04` 等）。只看容器时长会让
+    镜长超过真实可用画面 ⇒ 合成端 xfade 链 `trim=duration={dur+1.5}` 吃不满帧
+    ⇒ framesync 抱末帧输出＝成片「大段冻结」。本函数按解码帧数/帧率算真实长度。
+    """
+    p = str(path)
+    cache = _USABLE_CACHE["d"]
+    if p in cache:
+        return cache[p]
+    decl = probe_duration(p) or 0.0
+    real = 0.0
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-count_frames",
+                            "-select_streams", "v:0",
+                            "-show_entries", "stream=nb_read_frames,avg_frame_rate",
+                            "-of", "csv=p=0", p], capture_output=True, text=True,
+                           timeout=180).stdout.strip().strip(",")
+        parts = r.split(",")
+        nb = int([x for x in parts if x.isdigit()][0])
+        fr = [x for x in parts if "/" in x][0]
+        a, b = fr.split("/")
+        real = nb * float(b) / float(a)
+    except Exception:
+        real = 0.0
+    val = min(decl, real) if real > 0 else decl
+    cache[p] = val
+    if real > 0 and decl - real > 0.3:
+        print(f"⚠️ 素材截断件：{p} 容器 {decl:.2f}s 但只有 {real:.2f}s 画面"
+              f"（按 {val:.2f}s 计）")
+    return val
+
+
 def fit_shot_durations(files: list, span: float, n_shots: int) -> list:
-    """把章节总时长 span 分配给 n_shots 个镜头，且每镜不超过素材实长（不产生循环）。
+    """把章节总时长 span 分配给 n_shots 个镜头，且每镜不超过「素材实长 − XFADE_MARGIN」。
+
+    ⚠️ 2026-09-29 修复（005，厨房早班冻结根因）：
+      合成端每镜滤镜链是 `trim=duration={dur + XFADE_DUR}`（xfade 需要 1.5s 重叠帧），
+      而原实现只按素材**全长**封顶 ⇒ 素材落在 (dur, dur+1.5] 的镜会让 xfade 链吃不满帧，
+      framesync 持续抱末帧输出 ⇒ 整批剩余时长同一帧（成片「大段冻结」）。
+      另：原实现在素材总量不足时 `durs = [d*k ...]` **按比例突破 cap**，把每镜撑过素材实长，
+      是同一冻结的第二个来源。现在改为如实留缺口（不循环、不复制帧），
+      由 compose_book 的 fail-closed 每镜对账裁决（换更长素材 / 拆镜）。
 
     素材普遍长于基准镜长时退化为等分（与旧行为一致）；有短视频时用其全长，
-    余量按「剩余可用时长」比例补给长素材，保证总时长严格等于 span。
+    余量按「剩余可用时长」比例补给长素材。
     """
     base = span / max(1, n_shots)
     caps = [probe_duration(str(f)) for f in files]
-    caps = [c if c > 1.0 else base for c in caps]          # 探测失败则回退等分
+    caps = [c if c > 1.0 else base for c in caps]           # 探测失败则回退等分
+    caps = [max(0.5, c - XFADE_MARGIN) for c in caps]       # 扣掉 xfade 过渡余量
     durs = [min(base, c) for c in caps]
     for _ in range(6):
         need = span - sum(durs)
@@ -170,10 +218,12 @@ def fit_shot_durations(files: list, span: float, n_shots: int) -> list:
         for i in range(len(durs)):
             if head[i] > 0:
                 durs[i] += add * (head[i] / tot_head)
-    if sum(durs) < span:                                    # 全部素材都不够长 → 按比例补
-        k = span / sum(durs)
-        durs = [d * k for d in durs]
-    durs[-1] += span - sum(durs)                            # 收尾严格对齐
+    _short = span - sum(durs)
+    if _short > 0.01:
+        print(f"⚠️ 素材总量不足：本章缺口 {_short:.2f}s（不循环、不复制帧；"
+              f"由合成端 fail-closed 对账裁决）")
+    if span - sum(durs) > 0.01:                             # 收尾对齐但绝不突破 cap
+        durs[-1] = min(caps[-1], durs[-1] + (span - sum(durs)))
     return durs
 
 

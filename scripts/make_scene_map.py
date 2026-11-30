@@ -44,16 +44,38 @@ DEFAULT_KEYWORDS = {
 }
 
 
+CHAP_HEAD = re.compile(r"^(第[一二三四五六七八九十百零〇0-9]+[章節节]|开场|序幕|尾声|结尾)")
+META_HEAD = re.compile(r"^(体量[:：]|体量\b)")
+
+
 def parse_script(path):
-    """→ [(章节标题, [画面行...])]"""
+    """→ [(章节标题, [画面行...])]
+
+    ⚠️ 2026-09-27 修（备稿班实测，两处幽灵章节）：
+    旧逻辑「任意 `#` 行 = 一个章节」在新旧两种写法的现版讲书稿上都会多出幽灵章节：
+      · 旧格式 `# 书名` + `## 开场/第X章/尾声` ⇒ 书名被当第 1 章（《张居正大传》手删过一次）
+      · 新格式 `## 书名` / `## 体量：…`（fba8de1 归一后）+ `# 开场/第X章/尾声` ⇒ 多 2 章
+    后果：scene_map 章数 > 合成用稿单井号节数 ⇒ compose_book.split_chapters_by_heading
+          报「标题数 N ≠ scene_map M」**exit 2**，整班卡住。
+    修法：**章节只认章标题文本**（开场/第X章/尾声…）；存在显式章标题时，其余 `#` 行视作元信息。
+    """
     txt = open(path, "rb").read().decode("utf-8-sig", errors="replace")
+    lines = txt.splitlines()
+
+    def _title(s):
+        return re.sub(r"^#+\s*", "", s.strip())
+
+    explicit = {i for i, l in enumerate(lines)
+                if l.strip().startswith("#") and CHAP_HEAD.match(_title(l))
+                and not META_HEAD.match(_title(l))}
+
     chapters, cur = [], ("开场", [])
-    for line in txt.splitlines():
+    for i, line in enumerate(lines):
         s = line.strip()
-        if s.startswith("#"):
+        if s.startswith("#") and (i in explicit or not explicit):
             if cur[1] or cur[0] != "开场":
                 chapters.append(cur)
-            cur = (re.sub(r"^#+\s*", "", s), [])
+            cur = (_title(s), [])
         elif s.startswith("【画面"):
             cur[1].append(s)
     chapters.append(cur)
