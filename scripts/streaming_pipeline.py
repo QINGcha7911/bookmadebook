@@ -6,7 +6,7 @@ v3 新增：
 2. 批量模式：多本书排队生成
 3. 接入 cache_manager 三级缓存
 """
-import asyncio, subprocess, json, os, sys, time, hashlib, re, uuid, tempfile
+import asyncio, subprocess, json, os, sys, time, hashlib, re, uuid
 from pathlib import Path
 from typing import List, Optional
 
@@ -20,8 +20,12 @@ CACHE_DIR = Path(os.path.expanduser("~/.hermes/cache/bookmadebook"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 # 《人工智能生成合成内容标识办法》2025-09-01 合规：音频开头声明
-AI_DISCLOSURE_TEXT = "本音频由 AI 生成，内容为书籍解读与观点引用，版权归原作者所有。"
-AI_DISCLOSURE_KEY = "ai_disclosure_v1"
+# 合规：《人工智能生成合成内容标识办法》要求音频在**开头或结尾**做语音提示。
+# 讲书稿末行已含完整声明（结尾），故开头只放**2 秒短声明**，避免吃掉 TED 开场钩子。
+# 环境变量 LISTEN_BOOK_DISCLOSURE: short(默认) | full | off
+AI_DISCLOSURE_TEXT = "本节目由 AI 生成。"
+AI_DISCLOSURE_KEY = "ai_disclosure_short_v1"
+AI_DISCLOSURE_FULL = "本音频由 AI 生成，内容为书籍解读与观点引用，版权归原作者所有。"
 
 MAX_SEGMENT_CHARS = 3000
 TRUNCATION_BOUNDARIES = [600, 900, 1200, 1800]
@@ -88,14 +92,6 @@ CONTENT_VOICES = [
      "qwen-tts-vd-hist_deep_male-voice-20260821204552033-d7bc", "hist_deep_male：沉稳厚重(百炼设计音色)，适合历史/传记"),
 ]
 
-# 百炼设计音色短名 → 完整 voice ID（2026-09-02 用户指定 --voice husky_tender 时
-# resolve_voice 原样返回短名，generate_segment 不认 qwen-tts-vd- 前缀会误走 edge-tts）
-VOICE_ALIASES = {
-    "husky_tender": "qwen-tts-vd-husky_tender-voice-20260821220323362-ebb0",
-    "hist_deep_male": "qwen-tts-vd-hist_deep_male-voice-20260821204552033-d7bc",
-    "design_kid": "qwen-tts-vd-design_kid-voice-20260821205612330-e42c",
-}
-
 
 def detect_content_type(text: str) -> str:
     """检测内容类型：童话/职场/悬疑/励志/情感/历史/通用（加权：命中关键词最多者胜，2026-08-14改）
@@ -112,8 +108,6 @@ def detect_content_type(text: str) -> str:
 def resolve_voice(voice: str, text: str) -> str:
     """解析声音：用户显式指定则用指定的；否则按内容类型+语言自动选（优化①）"""
     if voice and voice != "auto":
-        if voice in VOICE_ALIASES:
-            return VOICE_ALIASES[voice]
         return voice
     # 先检测语言（日语/英语优先按语言选）
     lang = detect_language(text)
@@ -127,53 +121,6 @@ def resolve_voice(voice: str, text: str) -> str:
         if ct == ctype:
             return v
     return "zh-CN-XiaoxiaoNeural"
-
-
-def _split_with_pause_table(text: str, book_title: str = ""):
-    """停顿调度（LISTEN_PAUSE_TABLE=1 时启用，2026-09-25）
-    默认关闭 ⇒ 走原来的 smart_split_text（零行为变化，可随时回退）。
-    返回 (segments, pauses)；pauses[i] = 第 i 段之前应插入的静音秒数。
-    """
-    try:
-        try:
-            from scripts.pause_table import plan_pauses, pilot_enabled
-        except ImportError:
-            sys.path.insert(0, str(Path(__file__).parent))
-            from pause_table import plan_pauses, pilot_enabled
-    except Exception as e:
-        print(f"⚠️ 停顿调度模块不可用（{e}），回退默认分段")
-        return smart_split_text(text), []
-    if not pilot_enabled(book_title):
-        return smart_split_text(text), []
-    try:
-        plan = plan_pauses(text)
-        if not plan:
-            return smart_split_text(text), []
-        return [p["text"] for p in plan], [p.get("pause_before", 0.0) for p in plan]
-    except Exception as e:
-        print(f"⚠️ 停顿调度不可用（{e}），回退默认分段")
-        return smart_split_text(text), []
-
-
-def _trim_seg_silence(src: str, out: str) -> str:
-    """剪掉音频段头尾静音（停顿调度的前置步骤）
-    只有先去掉 TTS 自带的不确定静音，插入的分级停顿才能让占比可预测。
-    失败时返回原路径（不阻塞生产）。
-    """
-    try:
-        r = subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", src, "-af",
-             "silenceremove=start_periods=1:start_silence=0.02:start_threshold=-45dB,"
-             "areverse,"
-             "silenceremove=start_periods=1:start_silence=0.02:start_threshold=-45dB,"
-             "areverse",
-             "-c:a", "libmp3lame", "-q:a", "4", out],
-            capture_output=True, text=True, timeout=300)
-        if r.returncode == 0 and Path(out).exists() and Path(out).stat().st_size > 1000:
-            return out
-    except Exception:
-        pass
-    return src
 
 
 def clean_markdown_for_tts(text: str) -> str:
@@ -264,8 +211,7 @@ async def generate_segment(text: str, voice: str, rate: str, out_path: Path,
                 f"--volume={volume}", f"--pitch={pitch}",
                 "--text", text, "--write-media", str(out_path)]
     # 单段子进程超时：edge-tts 并发下可能 hang（token 竞争），必须超时 kill 释放 Semaphore
-    # 2026-09-09 90s→240s：3000 字段在慢网络下合成可超 90s（误杀导致固定段反复失败）
-    proc_timeout = 240
+    proc_timeout = 90
     for attempt in range(max_retries + 1):
         proc = None
         try:
@@ -399,7 +345,6 @@ def mix_bgm(voice_path: Path, cache_dir: Path, bgm_path: str = None,
     # 直接 3 路混音：人声 + 开头音乐 + 结尾音乐（normalize=0 保留音量）
     filter_parts.append(
         "[0:a][bgm_open][bgm_close]amix=inputs=3:duration=first:normalize=0:dropout_transition=2,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11,"
         "alimiter=limit=0.95[aout]"
     )
 
@@ -561,7 +506,7 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
             bgm_mode = "bgm"
         script_hash = hashlib.md5(
             f"{cache_text}|style:{style}|bgm:{bgm_level_key}|mode:{bgm_mode}|pitch:{pitch}"
-            f"|user:{user_key or ''}|chapters:{int(add_chapters)}|vol:v2".encode()).hexdigest()
+            f"|user:{user_key or ''}|chapters:{int(add_chapters)}".encode()).hexdigest()
         speed_key = "1.0" if rate == "+0%" else rate
         l3_hit = cache_mgr.get_l3(script_hash, voice, speed_key)
         if l3_hit:
@@ -579,37 +524,13 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
                     print(f"⚠️ 复制到输出路径失败（{e}），返回缓存路径")
             return str(l3_hit), get_audio_duration(l3_hit)
 
-        pilot_trim = False
         if ted_blocks:
             # TED 模式：用导演层块（含停顿/情绪/BGM标记）
-            # 停顿调度（LISTEN_PAUSE_TABLE=1）：把每个导演层块按小句再切细，
-            # 停顿改由预算分配（保留块级 rate/volume/金句/BGM 属性）
-            try:
-                try:
-                    from scripts.pause_table import expand_ted_blocks, pilot_enabled as _pe
-                except ImportError:
-                    sys.path.insert(0, str(Path(__file__).parent))
-                    from pause_table import expand_ted_blocks, pilot_enabled as _pe
-            except Exception as _e:
-                _pe = lambda *a, **k: False
-                print(f"⚠️ 停顿调度模块不可用（{_e}）")
-            if _pe(book_title):
-                try:
-                    _before = len(ted_blocks)
-                    ted_blocks = expand_ted_blocks(ted_blocks)
-                    pilot_trim = True
-                    print(f"⏱️ 停顿调度：导演层块 {_before} → {len(ted_blocks)} 个"
-                          f"（目标停顿占比 13%，并剪除段头尾静音）")
-                except Exception as e:
-                    print(f"⚠️ 导演层停顿调度失败（{e}），保持原块")
             segments = [b.text for b in ted_blocks]
-            seg_pauses = []
             print(f"🎬 导演层分段完成：{len(segments)} 个表演块")
         else:
-            segments, seg_pauses = _split_with_pause_table(full_text, book_title)
-            print(f"📚 分段完成：{len(segments)} 段"
-                  + (f"（停顿调度：{len(seg_pauses)} 个停顿点，目标占比 13%）"
-                     if seg_pauses else ""))
+            segments = smart_split_text(full_text)
+            print(f"📚 分段完成：{len(segments)} 段")
 
         # 并发上限=2：edge-tts 子进程并发≥3 会被微软服务限流（hang/0字节），
         # 2 并发实测稳定；失败段走串行重试兜底
@@ -673,11 +594,6 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
                     seg_rate = "-3%"
                     seg_volume = "+3%"
                     pause_before = max(pause_before, 0.6)
-                # 开场自动提速（2026-08-30：3s 判定优化——开场 15s 要紧迫感）
-                # 仅第一块、且未标任何情绪/金句/放慢时生效，避免覆盖写稿人意图
-                if (i == 0 and seg_rate == rate
-                        and not b.is_golden_line and not b.is_slow):
-                    seg_rate = "+8%"
             # L2 缓存检查（含风格指纹：volume/pitch 必须传入，否则不同情绪块互相命中）
             l2_key = f"{seg}|{seg_voice}|{seg_rate}|{seg_volume}|{seg_pitch}"
             l2_hit = cache_mgr.get_l2(seg, seg_voice, seg_rate,
@@ -735,37 +651,10 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
         segment_offsets = []
         total_duration = 0
         for i, rec in enumerate(seg_records):
-            # 停顿调度（LISTEN_PAUSE_TABLE/试点名单）：块前插入分级静音
-            # 必须放在本段之前（子块的 pause_before 即分配到的停顿）
-            if ted_blocks and i < len(ted_blocks):
-                _pb = round(float(getattr(ted_blocks[i], "pause_before", 0.0) or 0.0), 3)
-                if _pb > 0:
-                    _sil = CACHE_DIR / f"silence_pt_{_pb}_{run_token}.mp3"
-                    if not _sil.exists():
-                        subprocess.run(
-                            ["ffmpeg", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                             "-t", str(_pb), "-q:a", "9", str(_sil)],
-                            capture_output=True)
-                    if _sil.exists():
-                        seg_files.append(str(_sil))
-                        durations.append(_pb)
-                        total_duration += _pb
-            seg_path = rec["path"]
-            seg_dur = rec["duration"]
-            # 停顿调度：先剪头尾静音（让插入的停顿成为唯一静音来源，占比才可预测）
-            if ted_blocks and pilot_trim:
-                _t = os.path.join(tempfile.gettempdir(), f"pt_trim_{i}_{run_token}.mp3")
-                _tp = _trim_seg_silence(seg_path, _t)
-                if _tp != seg_path:
-                    seg_path = _tp
-                    try:
-                        seg_dur = get_audio_duration(Path(_tp))
-                    except Exception:
-                        pass
-            seg_files.append(seg_path)
-            durations.append(seg_dur)
+            seg_files.append(rec["path"])
+            durations.append(rec["duration"])
             segment_offsets.append(total_duration)  # 本段真实起始位置
-            total_duration += seg_dur
+            total_duration += rec["duration"]
             if rec["pending"] and detect_truncation(rec["duration"], len(segments[i])):
                 print(f"  ⚠️ 第{i+1}段可能被截断（{rec['duration']:.0f}s），建议缩短该段")
             # TED 模式：块后插入停顿（静音）——与 L2 是否命中无关，停顿是导演层编排
@@ -783,52 +672,43 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
                     durations.append(pause)
                     total_duration += pause
                     print(f"  ⏸️ 插入停顿 {pause}s")
-            # 停顿调度（LISTEN_PAUSE_TABLE=1）：块间插入分级静音（逗<句<段<章）
-            if not ted_blocks and seg_pauses and i + 1 < len(seg_pauses):
-                pause = round(float(seg_pauses[i + 1]), 3)
-                if pause > 0:
-                    silence = CACHE_DIR / f"silence_pt_{pause}_{run_token}.mp3"
-                    if not silence.exists():
-                        subprocess.run(
-                            ["ffmpeg", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                             "-t", str(pause), "-q:a", "9", str(silence)],
-                            capture_output=True
-                        )
-                    if silence.exists():
-                        seg_files.append(str(silence))
-                        durations.append(pause)
-                        total_duration += pause
 
         print(f"🔗 拼接 {len(seg_files)} 段...")
         final_path = CACHE_DIR / f"{script_hash[:10]}_{run_token}.mp3"
-        # AI 生成声明（合规）：放音频尾端（2026-08-30 用户要求：开头直接出钩子，
-        # 声明移到片尾避免打断前 3 秒留存；《标识办法》允许末尾标识）
-        try:
-            disc_l2 = cache_mgr.get_l2(AI_DISCLOSURE_TEXT, voice, rate,
-                                       volume="+0%", pitch=pitch)
-            if disc_l2:
-                disclosure_path = str(disc_l2)
-            else:
-                disc_out = CACHE_DIR / f"{AI_DISCLOSURE_KEY}_{voice}_{rate}_{pitch}_{run_token}.mp3"
-                await generate_segment(AI_DISCLOSURE_TEXT, voice, rate, disc_out,
-                                       volume="+0%", pitch=pitch)
-                cache_mgr.set_l2(AI_DISCLOSURE_TEXT, voice, rate, disc_out,
-                                 volume="+0%", pitch=pitch)
-                disclosure_path = str(cache_mgr.get_l2(
-                    AI_DISCLOSURE_TEXT, voice, rate, volume="+0%", pitch=pitch) or disc_out)
-            seg_files.append(disclosure_path)  # 片尾（原 insert(0) 在最开头）
-            d0 = get_audio_duration(Path(disclosure_path))
-            durations.append(d0)
-            total_duration += d0
-            print(f"  📢 已插入 AI 生成声明（片尾 {d0:.1f}s）")
-        except Exception as e:
-            print(f"  ⚠️ AI 声明插入失败（不影响主音频）：{e}")
+        # AI 生成声明（合规）：放音频最开头，L2 缓存复用
+        _disc_mode = os.environ.get("LISTEN_BOOK_DISCLOSURE", "short").lower()
+        _disc_text = (AI_DISCLOSURE_FULL if _disc_mode == "full"
+                      else "" if _disc_mode == "off" else AI_DISCLOSURE_TEXT)
+        if _disc_mode == "off":
+            print("  🔇 开头声明已关闭（结尾语音仍由讲书稿末行承担）")
+        else:
+            try:
+                disc_l2 = cache_mgr.get_l2(_disc_text, voice, rate,
+                                           volume="+0%", pitch=pitch)
+                if disc_l2:
+                    disclosure_path = str(disc_l2)
+                else:
+                    disc_out = CACHE_DIR / f"{AI_DISCLOSURE_KEY}_{_disc_mode}_{voice}_{rate}_{pitch}_{run_token}.mp3"
+                    await generate_segment(_disc_text, voice, rate, disc_out,
+                                           volume="+0%", pitch=pitch)
+                    cache_mgr.set_l2(_disc_text, voice, rate, disc_out,
+                                     volume="+0%", pitch=pitch)
+                    disclosure_path = str(cache_mgr.get_l2(
+                        _disc_text, voice, rate, volume="+0%", pitch=pitch) or disc_out)
+                seg_files.insert(0, disclosure_path)
+                d0 = get_audio_duration(Path(disclosure_path))
+                durations.insert(0, d0)
+                total_duration += d0
+                print(f"  📢 已插入 AI 生成声明 ({d0:.1f}s, mode={_disc_mode})")
+            except Exception as e:
+                import traceback
+                print(f"  ⚠️ AI 声明插入失败（不影响主音频）：{type(e).__name__}: {e}")
+                traceback.print_exc(limit=3)
         concat_file = CACHE_DIR / f"concat_list_{run_token}.txt"
         concat_file.write_text("\n".join(f"file '{f.replace(chr(92), chr(47))}'" for f in seg_files))  # 反斜杠→正斜杠（ffmpeg concat 要求）
 
         result = subprocess.run(
             ["ffmpeg", "-f", "concat", "-safe", "0", "-i", str(concat_file),
-             "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
              "-codec:a", "libmp3lame", "-b:a", "128k", str(final_path)],
             capture_output=True, text=True, timeout=300
         )

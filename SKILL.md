@@ -28,7 +28,7 @@ requires: python>=3.10
 ```
 选题 → 讲书稿（prompts/audio_ted_mode.txt）→ audio_gate 门禁
      → TTS（streaming_pipeline --style ted）→ audio_loudnorm 响度归一
-     → audio_ai_label 打标 → 交付五件套
+     → audio_ai_label 打标 → make_audio_cover 封面 → 交付五件套
 ```
 
 | 步骤 | 命令 | 通过判据 |
@@ -38,6 +38,7 @@ requires: python>=3.10
 | 配音 | `python3 scripts/streaming_pipeline.py -f 稿.txt --voice husky_tender` | −16 LUFS、4.4 字/秒（atempo ±3%） |
 | **响度归一** | `python3 scripts/audio_loudnorm.py 音频.mp3` | **−16 ±0.6 LUFS**；`streaming_pipeline` 全链路**没有 loudnorm**（2026-11-30 实测 TED 产出 −24.4 LUFS），不补必挂 |
 | AI 标识 | `python3 scripts/audio_ai_label.py 音频.mp3 --script 稿.txt --book <书名>` | 稿内有声明 + ID3 写入 `AIGC=AI-generated` |
+| 封面 | `python3 scripts/make_audio_cover.py 出图.png` | 1400×1400；书名行≤4 字、字高 15–20%H；出图后**必人眼复核**字形/重叠 |
 
 ### 交付树（替代原视频树）
 
@@ -102,6 +103,10 @@ YYYYMMDD_书名_音频/
 **首跑暴露的两个真实缺陷（已记录，待修）**：
 1. `streaming_pipeline.py` **全链路无 loudnorm** → 已新增 `scripts/audio_loudnorm.py` 并写进主链路
 2. 流水线末尾「AI 声明插入」报 `Object of type PosixPath is not JSON serializable` 而静默跳过（脚本层声明仍在，故不影响合规，但要修）
+
+**修复记录（2026-11-30 当天已修）**：
+- `cache_manager.get_l2()` 补 meta 时把 `volume/pitch/style_fp/path` **位置传错**，`PosixPath` 进了 meta json → `not JSON serializable`，头声明静默跳过。已改关键字传参 + `json.dump(default=str)` 兜底。
+- 头声明文本由 6.6 s 全句缩为 **「本节目由 AI 生成。」（2.4 s）**，完整声明走讲书稿末行结尾语音（《标识办法》允许音频在**开头或结尾**提示）。模式用 `LISTEN_BOOK_DISCLOSURE=short|full|off` 控制。**别再把 6.6 s 声明放开头——会吃掉 TED 开场钩子。**
 
 **教训**：edge-tts 7.2.7 对微软 TTS 端点返回 **403**（Sec-MS-GEC 令牌失效）→ `pip install -U edge-tts`（7.4.1）即恢复；不升级会表现为**每段重试**，看起来像"卡死"。
 
