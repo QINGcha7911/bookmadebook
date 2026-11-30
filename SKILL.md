@@ -3,7 +3,9 @@ name: bookmadebook
 version: 2.5.0
 description: |-
   AI 书籍精读生产流水线 — 全年龄段（3岁+），多场景、多声音、多深度。
-  每日自动生成 10 分钟精读音频 + 1080×1920 竖版视频（60s 开篇 + 实景正文），
+  **2026-11-29 起默认纯音频**（视频链降为手工可选项，不进主链路）；
+  单集 6–16 分钟、TED 式跌宕起伏、AI 标识双要素；
+  原视频能力（精读音频 + 1080×1920 竖版视频）保留为可选，
   配套小红书文案与海报；支持选题池（plan.tsv）与飞书 cron 无人值守：
   选题 → 讲书稿 → TTS → 素材 → 合成 → 质量门 → 小红书文案 → 飞书交付。
   触发词：解读、精读、推荐书、听书、讲书、有声书、朗读、读书、语音、听、讲故事、书评、拆书。
@@ -13,6 +15,92 @@ requires: python>=3.10
 # bookmadebook — AI 执行指南
 
 > 本文档是给 AI 的执行指南，不是用户手册。拿到任务后按以下流程走。
+
+---
+
+## ★ 2026-11-29 用户定案：bookmadebook 只做纯音频
+
+> 用户原话：「只做纯音频的，突出音频内容的引人入胜，跌宕起伏，具备 ted 风格」
+> 视频链**降为手工可选项**：不进主链路、不进 cron、不占交付门禁。
+
+### 主链路（唯一默认路径）
+
+```
+选题 → 讲书稿（prompts/audio_ted_mode.txt）→ audio_gate 门禁
+     → TTS（streaming_pipeline）→ audio_ai_label 打标 → 交付五件套
+```
+
+| 步骤 | 命令 | 通过判据 |
+|---|---|---|
+| 写稿 | `prompts/audio_ted_mode.txt`（派单附全文） | — |
+| 稿件门禁 | `python3 scripts/audio_gate.py 讲书稿.txt --book <书名>` | **exit 0**（`✅ 可进 TTS`）；FAIL 禁进 TTS |
+| 配音 | `python3 scripts/streaming_pipeline.py -f 稿.txt --voice husky_tender` | −16 LUFS、4.4 字/秒（atempo ±3%） |
+| AI 标识 | `python3 scripts/audio_ai_label.py 音频.mp3 --script 稿.txt --book <书名>` | 稿内有声明 + ID3 写入 `AIGC=AI-generated` |
+
+### 交付树（替代原视频树）
+
+```
+YYYYMMDD_书名_音频/
+├── 01_音频.mp3            128k 单声道（飞书传 64k）
+├── 02_讲书稿.md
+├── 03_封面_1400x1400.png  方形（不是竖版 1080×1920）
+├── 04_标题简介.txt        标题（前 12 字含搜索词）/ 简介 / 5 标签
+└── 05_质检报告.txt        audio_gate 读数落档
+```
+
+### 时长档位（6–16 分钟，按原书体量定）
+
+| 原书体量 | 单集 | 口播汉字 | 集数 |
+|---|---|---|---|
+| < 8 万字 | 6–8 min | 1,600–2,100 | 1 |
+| 8–20 万字 | 9–12 min | 2,400–3,200 | 1 |
+| 20–40 万字 | 13–16 min | 3,400–4,200 | 1–2 |
+| 40–80 万字 | 12–14 min/集 | 3,200–3,700 | 2–3 |
+| > 80 万字 | 12–14 min/集 | 3,200–3,700 | 4–6 |
+
+**单集永不超 16 分钟**：超了拆集，拆集反而涨订阅（有"下一集"钩子）；20 min+ 完播率崩、平台不给推荐。
+
+### audio_gate 九项检查
+
+| 项 | FAIL 条件 |
+|---|---|
+| 时长档位 | 口播汉字折算 <6 或 >16 min |
+| 开场钩子 | 前 40 字含「大家好/今天推荐/今天给大家/我们来读/这本书叫」 |
+| 情绪起伏 | 标注 <10 处 / 情绪词 <4 种 / 单情绪 >50% / 高能或低能 <2 |
+| 信息密度 | 90 秒窗内无「数字/引号对白/数量词」的空窗率 >30% |
+| 正文禁词 | 命中「本章/前面说过/正如刚才/接下来我们」 |
+| 结尾钩子 | 末 120 字无「下一集/下次/接下来」→ **WARN**（单集完结可忽略） |
+| AI 标识 | 稿内无声明 → **WARN**（TTS 阶段必须注入才算合规） |
+| 章节数 | 非 2–8 个单井号标题 → WARN |
+| 金句数 | 超出 4–6（<13min）/ 5–7（≥13min）→ WARN |
+
+**2026-11-29 实测阴阳对照**：
+- 阳性 `讲书稿_遥远的向日葵地.txt` → 全项 PASS，`✅ 可进 TTS`，exit 0（7 个 90s 窗，空窗 0 个，2404 汉字 ≈ 9.1 min）
+- 阴性（纯排比空洞稿）→ 4 项 FAIL，exit 2（0.6 min / 开场命中"今天给大家" / 0 情绪 / 空窗率 100%）
+
+### 视频链（可选，不在主链路）
+
+需要给某本做小红书短片时才走 `video_composer.py` + `scene_*` + `pool_certify.py` + `pre_render_face_check.py`——**脚本全部保留，不删**。
+但素材池 2026-11-28 已清空，每本视频要从零建池（30–40 min）+ 体检（11 min）+ 合成（12 min）+ 终审（20 min），返工一次 +40 min。
+⇒ 结论：视频只对「值得当爆款引流的 1/10 本书」做，且**只做 60 秒开篇**，不做正文视频。
+
+### 纯音频模式下作废的三条旧约束
+
+1. `【画面：…】` 标注 —— 音频不需要，写了会被 TTS 念出来
+2. 视频门禁（1080×1920 / yuv420p / faststart / 字卡清点 / 同源去重）—— 不进主链路
+3. 素材池台账与 `pool_ledger_write.py` —— 仅手工做视频时才用
+
+---
+
+## ⚠️ 2026-11-28：素材池已清空（老板授权，为释放 D 盘）
+
+`assets/scenes` 下 **39,714 个媒体文件已全部删除**（表观 642 GB，实测回收 156 GB，D 盘可用 47→204 GB）；
+仅保留 825 个元数据文件（`*_keywords_*.json`、`*_available.json`、`*_excluded*.json`、pool 台账、`*.md`）。
+删除清单：`/root/pool_manifest_20261128_1023.tsv`（39,714 行，路径+字节，内容不可恢复）。
+
+**开工前必须知道的两件事**：
+1. **下一本书选材要从零建池** —— 不能再从 scenes 里挑现成的；`pool_certify` 跑出空池属正常，不是故障。
+2. **跨书素材查重基线失效** —— 此前靠池内其他书的素材比对「同源双胞胎 / BGM 复用」，现在只能与交付树成片比对。新书查重要另建参照集（建议先抽交付树成片的关键帧当基线）。
 
 ---
 
@@ -27,28 +115,66 @@ requires: python>=3.10
 >
 > **可灵配置**：KLING_API_KEY + KLING_API_BASE_URL 在 `/mnt/d/AI软件/GitHub/OpenMontage/.env`（008 已配，58 字符 key）。可灵 CLI 技能：`kling-cli`（/root/.hermes/skills/kling-cli/）。
 > **分工**：008 维护 SKILL.md（已 push commit 5d3d613）；007 同步本地技能 + 生产 cron 模板。
-> **正文画面策略（008 已确认，2026-08-18；2026-09-02 升级为纯视频）**：正文 = **纯视频实拍素材原样播放（默认，assets/scenes/<theme>/video 竖版实拍，零静态图/零 Ken Burns/零缩放，video_composer.py 默认即此，cron 无需传参）** + **金句字卡（必配）**；可灵核心场景仅爆款书可选（≤3 段）。
-> **v2.3.1 免费版默认（2026-08-18 用户定案，2026-09-02 画面升级）**：开篇+正文**全部实拍视频素材原样播放**+金句字卡+本地口播=**0 元**；**可灵仅爆款/重点书用（≤2 段，20-40 元，非必需）**。cron prompt 已更新（免费版默认，可灵失败自动退回纯实景）。
+> **正文画面策略（008 已确认，2026-08-18）**：正文 = **实景素材合成（默认，assets/scenes Ken Burns）** + **可灵核心场景（可选 ≤3 段，5 秒/段）** + **金句字卡（必配）**。60 秒开篇用可灵为主。
+> **v2.3.1 免费版默认（2026-08-18 用户定案）**：开篇+正文**全部实景素材 Ken Burns**+金句字卡+本地口播=**0 元**；**可灵仅爆款/重点书用（≤2 段，20-40 元，非必需）**。cron prompt 已更新（免费版默认，可灵失败自动退回纯实景）。
 > **⚠️ 开篇 60s 画面风格自适应（v2.3.1 补充，2026-08-18 用户定案）**：按讲书稿内容类型判定——**历史传记/战争类=黑白（灰度化）**，**惬意抒情/治愈类=彩色**。判定=讲书稿历史关键词检测（朝代/年号/皇帝/战役/战争/列传/史/起义/王朝等），出现即历史类→开篇加灰度化（hue=s=0 或 format=gray）；无=治愈类→彩色。正文画面风格与开篇一致。
-> **⚠️ 压缩命令必须带 `-movflags +faststart`（2026-08-21 早班/晚班两次踩坑）**：ffmpeg 压缩/拼接后 moov atom 默认在文件末尾，lark-cli 上传飞书会报「moov atom not found」且 ffprobe 误判损坏——agent 会陷入 65s 循环压缩但每次都"损坏"。任何 ffmpeg 输出 MP4 一律加 `-movflags +faststart`；压缩后必须 `ffprobe -v error -show_entries format=duration out.mp4` 验证可读再上传。拼接禁止 `-c copy`（会损坏），必须 `-filter_complex concat` 统一重编码——**不只 h264+hevc 混编码会坏，同编码但 crf/profile 不同也会坏**（实测同 hevc 不同 crf 拼出花屏 `cu_qp_delta out of range`），开篇+正文拼接务必统一参数。（video_composer.py 已内置规避——全走 filter_complex 无 `-c copy` 路径；仅手写脚本/临时拼接注意）
+> **⚠️ 压缩命令必须带 `-movflags +faststart`（2026-08-21 早班/晚班两次踩坑）**：ffmpeg 压缩/拼接后 moov atom 默认在文件末尾，lark-cli 上传飞书会报「moov atom not found」且 ffprobe 误判损坏——agent 会陷入 65s 循环压缩但每次都"损坏"。任何 ffmpeg 输出 MP4 一律加 `-movflags +faststart`；压缩后必须 `ffprobe -v error -show_entries format=duration out.mp4` 验证可读再上传。混编码 concat（h264+hevc）禁止 `-c copy`（会损坏），必须 `-filter_complex concat` 统一重编码。
 > **⚠️ 开篇 60s 画面切换铁律（2026-08-21 用户反馈教训）**：①**禁止单主题素材**——全部 warm_home 家居素材色调相似，切换视觉不可见，用户反馈"没有画面切换"；开篇必须**≥2 个主题交替穿插**（如 warm_home↔forest），每段 4-6s，视觉差异明显。②**金句字卡必须全程显示**——禁止 20-32s 一闪而过（用户反馈"没有金句文字"）；金句 5s 淡入→52s 淡出（`alpha='if(lt(t,5),t/5,if(lt(t,52),1,if(lt(t,56),(56-t)/4,0)))'`），fontsize ≥60 白字黑边。③开篇实现以 video_composer.py 开篇合成为准（旧参考脚本曾存 /tmp，已归档不可依赖）。
 > **⚠️ 素材禁真人铁律（2026-08-21 用户反馈教训）**：视频画面**禁止出现真人/人物素材**（用户明确要求"把视频中的真人画面替换成景色画面"）。选素材时逐张目检：园林/山水/竹林/古建/静物（无人物）才可用；汉服人物、人像、有人物的场景一律弃用。**同时检查远景**：山水/园林素材**远景不得有现代城市/高楼/公路/电线**（landscape_02 山脚城市被剔除教训）——Pexels 下载的高清图远景常带城市，仅看缩略图会漏，须放大远景确认。素材下载后必须拼图目检（PIL 拼 4×3 缩略图 + vision 逐张确认无真人/现代元素）再入库。gufeng 库现状：园林 6 + 山水 5 + 竹林 3 + 古籍 1（零真人零城市）。
 > **⚠️ 像素格式铁律（2026-08-21 打开出错教训）**：任何 ffmpeg 输出 MP4 必须显式 `-pix_fmt yuv420p`——否则 x264 默认可能输出 yuvj444p（High 4:4:4 Predictive），飞书/手机/多数播放器无法解码（用户反馈"打开会出错"）。手写开篇脚本（build_fusheng_opening.py）曾漏此项；video_composer.py 正常（自带 yuv420p）。**交付前必须验证**：`ffprobe -v error -select_streams v -show_entries stream=pix_fmt -of csv=p=0 out.mp4` 必须返回 `yuv420p`，非 yuv420p 即播放器不兼容。拼接时混编码用 filter_complex 重编码时同样要带 `-pix_fmt yuv420p`。
 > **⚠️ drawtext 换行铁律（2026-08-21 乱码教训）**：ffmpeg drawtext 的换行必须用**真实换行符**（Python 源码里写 `\n` 单反斜杠），**禁止写 `\\n` 字面量**（双反斜杠=反斜杠+n 两个字符，drawtext 不解释转义，会把 `n` 渲染成文字——《浮生六记》开篇金句「若为儿择妇n非淑姊不娶」乱码根因）。Agent 写脚本时易犯此错；**开篇/字卡渲染后必须抽帧 vision 验证文字无乱码再交付**（`ffmpeg -ss 25 -i out.mp4 -frames:v 1 check.jpg`）。
-> **v2.3.3 晚班恢复 10 分钟（2026-08-21 用户定案；2026-09-02 画面升级为纯视频）**：晚班 18:15 与早班 6:15 同为**10 分钟精读视频**（讲书稿 ~2600-2800 字），正文=**实拍视频原样播放（纯视频模式，零静态图/零 Ken Burns）**，开篇 60s 钩子不变；**不再用 45 分钟静态画面模式**（v2.3.2 已废弃，compose_static_body.py 不用于日常线）。10 分钟视频压缩用 H.264 crf36+faster（约 19MB），带 `-movflags +faststart`。
+> **v2.3.3 晚班恢复 10 分钟（2026-08-21 用户定案）**：晚班 18:15 与早班 6:15 同为**10 分钟精读视频**（讲书稿 ~2600-2800 字），正文=实景素材 Ken Burns 动态（video_composer.py --fast），开篇 60s 钩子不变；**不再用 45 分钟静态画面模式**（v2.3.2 已废弃，compose_static_body.py 不用于日常线）。10 分钟视频压缩用 H.264 crf36+faster（约 19MB），带 `-movflags +faststart`。
 > **45 分钟长视频压缩铁律（仅未来长视频备查，日常线禁用）**：若未来恢复 38-45 分钟视频且需压 30MB 内，才用 **x265 + 720p + 目标码率**（`-c:v libx265 -preset medium -b:v 75k -maxrate 95k -bufsize 190k -c:a aac -b:a 40k -movflags +faststart`，~28-29MB；H.264 压 45 分钟必糊）；**日常线 10 分钟一律 H.264 1080×1920，禁止套用此命令**（2026-08-26《雅舍小品》720p 模糊教训）。
 > **⚠️⚠️ 10 分钟视频压缩红线（2026-08-26 用户反馈"画面模糊"根因）**：**禁止 scale 720p！禁止 x265！** 10 分钟视频压缩必须保持 **1080×1920**，用 `-c:v libx264 -crf 36 -preset faster -c:a aac -b:a 96k -pix_fmt yuv420p -movflags +faststart`（约 19MB）。压缩后必须验证 `ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 out.mp4` 返回 `1080,1920`——**agent 曾误套 45 分钟 x265+720p 命令导致交付 720p@101kbps 模糊视频**（2026-08-26《雅舍小品》）。45 分钟铁律仅供长视频，日常线一律 1080p。
 > **⚠️ 开篇画面铁律（2026-08-18 用户否掉 v1 教训）**：①**禁止循环拼接同一段可灵视频**（v1 用 2 段×4 循环=画面重复，用户直接否掉）；②必须生成 **≥3 段不同 prompt 的可灵画面**（每段 10s，不同场景），每段只出现一次；③可灵段间**穿插实景素材** Ken Burns 做呼吸感；④xfade=1s 过渡；⑤**金句字卡首句必须 ≤60s 出现**（video_composer `_quote_times` 已修：`quotes[:6]` + 首句封顶 `audio_dur*0.06+15`）；⑥可灵生成用 kling-cli 技能（OpenMontage KlingClient，kling-v3，需先 python 加载 .env——CRLF 行尾不能 source）；⑦开篇拼接以 video_composer.py 为准（旧参考脚本曾存 /tmp，已归档不可依赖）；**⑧可灵余额不足降级（2026-08-18 008 实测 code 1102）**：可灵失败/余额不足时自动降级为「纯实景开篇」（assets/scenes 素材 Ken Burns 交替 + xfade + 首句金句字卡照常），禁止死等或报错，不影响正文与交付。
 
 ---
 
+## ★ 2026-09-19 现行工具链（提速四道 + 去重根治；细节见 audiobook-video-composition 技能 references/speed-and-dedup-overhaul-2026-09-19.md）
+
+| 环节 | 现行命令 | 备注 |
+|---|---|---|
+| 素材体检（权威） | `python3 /root/.hermes/scripts/pool_certify.py "assets/scenes/book_<书名>" 5` | 184 段 ~11min；**只有 `face` 拦** |
+| 成片终审（一条命令） | `bash /root/.hermes/scripts/ght_final_audit.sh <成片.mp4> <讲书稿.txt>` | YOLO 两遍 ‖ VL 密采样**并行**；含 AI 声明/同源重复/字卡清点/验真 |
+| 密采样实现 | `final_dense_scan.py <mp4> fixed\|shots` | **1.5s/帧 + 逐镜入点**（≥420 帧） |
+| 字卡清点 | `card_audit.py <讲书稿> /tmp/ght/final_dense_fixed.json` | 缺卡在画面上"看不出来"，必须清点 |
+| x265 | QSV 硬编 + **q32**（一次到位） | 实测 1.85Mbps / ≈138MiB，符合 ≤2Mbps |
+| 素材级 YOLO | ~~`qc_clip_scan.py`~~ → **降为后台记录轴** | 原 61min 且会漏正脸；不再进关键路径 |
+
+**选材已升级为「目录级全局唯一分配（两段式最大流）」**：构造上保证零同源复用；不可行时如实降镜数（单镜拉长），绝不循环复用。
+旧实现保留为 `pick_items_dedup_legacy`，`QY_ALLOC=legacy` 可回退。同源双胞胎（不同文件同 md5）已按内容自动去重。
+
+### ⛔ 2026-09-28 四条硬坑（《厨房》备稿班实测，**下一本照此走**；细节见 `references/prepool-and-compose-gate-pitfalls-2026-09-28.md`）
+
+1. **`pool_certify.py` 只扫 `<目录>/video/*.mp4`** —— 借来的素材若散放在 `<目录>/*.mp4`，
+   体检会**静默漏检**（341 段只扫 67 段）。借入必须落成 `<目录>/video/NN.mp4`。
+2. **`compose_book.py` 默认 `--pool-gate enforce`，只认常驻池 `pool_common_china` 台账**
+   （`PoolGate()` 无参调用；`--pool-gate-report` 参数**从不被使用**），且要求文件**物理存在**于
+   `pool_common_china/<目录>/video/` 下。⇒ 每本书素材必须**硬链接并入常驻池**
+   ＋**只增不改**并入 `_qc_pool_certify.json` 与 `_clean_clips_v6guard.json`（后者存在时 clean 名单**只读它**），
+   再用 `from pool_gate import PoolGate; g.is_clean(键)` 逐段验真。漏任一步 → 生产班 `exit 3`。
+   跨题材：当代日本题材用 `PC_REGION=日本` 重跑体检再并入（口径：当代题材现代物件按「非本国现代元素」判）。
+3. **合成器按单井号 `# ` 切章**：讲书稿开篇段必须是 **`## 开场`**（写成 `## 书名` 会少一章 → exit 2），
+   交稿后自己用 `whkl_make_compose_src.py <书名>` 转出 `讲书稿_<书名>_合成用.txt` 落在 `bookmadebook-output/`。
+4. **交稿前必跑 `--dry-run`**（秒级 0 成本）：必须看到 `DRY-RUN 结论：✅ 五项全部通过` + EXIT 0，
+   并确认 `/tmp/qc_dups_unresolved.json` 不存在。无真音频时用 anullsrc 造同长静音 mp3（文件名含书名）。
+   ⚠️ `qc_gate_audit.py` 不认 `_qc_pool_certify.json` ⇒ 直接跑是「空跑假通过」，
+   必须先把体检非 clean 项导成 `_qc_pool_certify_report.json` 再跑。
+
 ## 一、执行流程总览
+
+> ⚠️ **2026-11-29 起默认走「纯音频路径」**（Step 1→2→3→6→8），Step 4/5 视频环节仅手工可选。
+> 纯音频专用门禁与模板见文首「★ 2026-11-29 用户定案」章节；下方 8 步是含视频的完整版，保留备查。
+
+**A. 纯音频路径（默认）**：选题 → 讲书稿（`prompts/audio_ted_mode.txt`）→ `audio_gate.py` 门禁 → TTS → `audio_ai_label.py` 打标 → 音频五件套交付
+
+**B. 含视频路径（可选）**：
 
 Step 1: 选题池选书 → plan.tsv 待用行 + 配额规则（惬意 80%/历史 20%）选当日书
 Step 2: 生成讲书稿 → AI 按 prompts/ 模板写稿（10 分钟约 2600-2800 字），生成前过质量门
 Step 3: TTS 配音 → streaming_pipeline.py（分段生成→拼接→章节标记→-16 LUFS）
 Step 4: 素材匹配 → scene_selector.py 选主题 + scene_fetcher.py 下载 + 目检入库
-Step 5: 视频合成 → 60s 开篇 + video_composer.py 正文（纯视频：实拍原样播放 + 金句字卡 + 章节卡）
+Step 5: 视频合成 → 60s 开篇 + video_composer.py 正文（实景 Ken Burns + 金句字卡）
 Step 6: 交付质量门 → 素材/规格/文字/响度逐项打勾，任何 FAIL 禁止交付
 Step 7: 小红书文案 → 配套文案 + 海报（60s 引流钩子）
 Step 8: 飞书交付 → lark-cli 上传（MP4+音频+文稿），更新 plan.tsv 状态
@@ -67,7 +193,6 @@ Step 8: 飞书交付 → lark-cli 上传（MP4+音频+文稿），更新 plan.ts
 - **retry 假说**：重试前必须写「若 X 是原因，则改 Y 能通过」，禁止盲目重跑（防烧钱）
 - **幂等**：选题即消费——选中后须将 plan.tsv 该行标记「已用」+ 使用日期；重复触发先 grep TSV 待用行与 pick.log 确认，防止重复生成/重复上传
 - **产物路径**：bookmadebook-output/（out.mp4 + mp3 + 讲书稿.md）；上传飞书后记录消息链接
-- **交付通道**：≤30MB → lark-cli --video 直发飞书（消息 30MB 为 API 硬限，错误码 234006，版本无关）；>30MB → **扣子云盘兜底**（禁止无限压缩降画质）：复制到 WSL 中转目录 `/mnt/c/Users/dongj/Coze/uploads/` → 通知 004（扣子 Agent）`file_upload` 桌面直传云盘（无大小限制、原画质）→ 用户扣子客户端「我的搭档004 → 文件」查看，或 `file_to_url` 生成公开链接
 - **告警**：失败时 lark-cli 通知，次日人工复核产物与 TSV 状态
 
 ---
@@ -281,22 +406,16 @@ python scripts/harness.py --file 讲书稿.txt --target-minutes 10 [--voice auto
 - 同主题连贯画面（如沙漠星空系列），避免场景跳跃
 - 交叉溶解过渡（xfade 1.5s），画面平滑流动
 - 文字只保留金句 + 书名，淡入淡出
-- **纯视频默认（2026-09-02 用户定案）**：实拍视频素材原样播放，**零静态图/零 Ken Burns/零缩放增强**——只做 cover 裁切 + fps 对齐；素材必须真实动态（下载前运动量预检，静止段不入库）
-- 长片（>90s）章节段自动子段化（~20s/段，video_composer.py 内置）并按运动量整池轮转选材，防"一章 100s 循环同一段素材"；短片（≤90s）不拆段，章卡-黑场严格对齐
+- Ken Burns 缓慢缩放（zoompan），动态不呆板
 - **文字层用 PIL 预渲染 PNG + overlay**（替代 drawtext，规避中文转义/断行/描边坑）
 - **字体用思源黑体/宋体（Noto CJK，OFL 商用合规）**，不用微软雅黑（商用侵权风险）
 - **画面 scale 必须 cover 模式**（`force_original_aspect_ratio=increase` + `crop`），防横图拉伸变形（2026-08-11 用户反馈"字体压太扁"根因）
-- **章节卡（2026-09-02 新增）**：每章开头 1s fadeblack 黑场转场 + 全幅章节卡（序号+标题+背景虚化=章节首帧场景，text_layers.render_chapter_card）；开场章已有书名卡跳过；卡片时间取 plan 段起点（与黑场边界严格对齐，勿用标题字符位置估算——首行 `# 书名` 不是章节，章节提取只认 `##`）
-- **情绪化调色（2026-09-02 新增）**：按讲书稿【情绪】标记逐素材段就近取值——低沉/悲伤/紧张/神秘→`eq=brightness=-0.02:saturation=0.92,colorbalance=bs=0.06:bm=0.03` 冷暗；温暖/开心/激昂→暖亮；其余中性。纯 ffmpeg 滤镜，无额外开销
-- **转场轮换（2026-09-02 新增）**：段内 xfade 按 `fadeblack/smoothleft/circleopen` 轮换；章节交界强制 fadeblack（1s 黑场）
-- **素材铁律补充（2026-09-02）**：实拍视频优先 15s+ 有运动镜头（scene_fetcher `--min-dur 15`）；下载后 qwen-vl-plus 目检（无真人/无现代城市，城市/室内主题只查真人），合规才入库 assets/scenes/<theme>/video/（编号续接不覆盖旧素材）
 
 **用法**：
 ```bash
 python scripts/video_composer.py --script 讲书稿.txt --audio 音频.mp3 --book 书名 --output out.mp4
 ```
-- **默认已纯视频（2026-09-02 定案）**：无需传 `--pure-video`（参数仅兼容保留）；显式退回旧静态图 Ken Burns 路径才需 `--legacy-stills`（演示/特殊场景，日常禁用）
-- `--theme auto`（默认）按内容自动选主题；手动指定可用值见 `python scripts/video_composer.py --help`（auto + 20 个主题 ID，含 guyuan；scene_selector 关键词可自动匹配中文标记）
+- `--theme auto`（默认）按内容自动选主题；手动指定可用值见 `python scripts/video_composer.py --help`（auto + arctic/desert/finance/forest/gufeng/hongkong/library/ocean/palace/pasture/rain/ship/snow/starry/sunrise/tech_city/temple/warm_home/ww2，共 19 个；素材目录 assets/scenes/ 另含 guyuan，scene_selector 关键词可自动匹配）
 - `--scene-from auto|script|manual` 场景来源（标记/自动/手动）
 - `--dry-run` 只输出场景规划不合成
 - 自动提取【金句】标记 → 视频中段淡入淡出显示
@@ -318,7 +437,6 @@ python scripts/video_composer.py --script 讲书稿.txt --audio 音频.mp3 --boo
 - **牧场/游牧题材**：pasture 主题（雪原羊群图，2026-08-13）；**磁性女声**：晓晓 + `--pitch=-15Hz`（低沉磁性，2026-08-13 新增 CLI 参数，注意用等号）
 - **超长视频（45 分钟，已废弃 2026-08-21，仅备查）**：日常线固定 10 分钟规格；如未来临时做长视频：主合成 timeout 已放宽到 7200s（2 小时），45 分钟≈13500 字讲书稿，可 delegate_task 并行分章节写稿再合并；压缩才用「45 分钟长视频压缩铁律」（〇章节备注），日常线禁止套用
 - **渲染提速（2026-08-13）**：zoompan 内部渲染分辨率从 2160×3840 降到 1080×1920（原来先放大 4K 再缩回 1080p = 白算 3/4 像素），45 分钟视频合成从 80-90 分钟 → 25-30 分钟，画质无差别
-- **⚠️ zoompan 时长爆炸坑（video-delivery-pipeline 实测）**：`-loop 1 -t 30 -i 图` 时 zoompan 对每个输入帧再输出 d 帧，30s 素材可膨胀成 3452s——手写运镜脚本禁止逐帧复制写法，静态长图用时间表达式 crop 平移（每输入帧只输出 1 帧，时长精确）：`scale=W*1.08:H*1.08:force_original_aspect_ratio=increase,crop=W:H:x='(iw-W)*t/dur':y='(ih-H)*(1-t/dur)'`。（video_composer.py 已内置规避——单帧输入+d 参数生成帧序列，不用 `-loop 1` 循环流；仅手写脚本注意）
 - **交付分层（2026-08-13 新增 deliver.py，仅作可选工具）**：用户想要多长就生成多长，**时长不做任何限制**。deliver.py 只是辅助工具（按时长压缩/分层），是否使用由用户决定——用户要完整视频就给完整视频，要音频就给音频，要 5 分钟精华就做 5 分钟精华
 - **小红书精华版（2026-08-13）**：小红书平台限制为参考信息（单条视频限 15 分钟、普通号最佳 5 分钟、MP4/720p+/竖版9:16），**不是技能限制**——用户要发小红书时可按此做精华版，用户要完整版就做完整版，一切以用户需求为准
 - **场景标记铁律（2026-08-13 修复）**：`【场景：XX】`必须放在章节标题**正上方**；每章一个标记；相邻章节可用同主题（解析器已修：只合并 <50 字符内重复标记，不再吞段）；音频章节数与标记数不一致时按字数比例分配
@@ -331,7 +449,7 @@ python scripts/video_composer.py --script 讲书稿.txt --audio 音频.mp3 --boo
 - 输出类型可强制指定：`--output-type audio|video`
 
 **视频验收要点**（用户偏好）：
-- 画面必须"活的"（实拍视频动态素材原样播放），不能静态——**禁静态图切换/禁 Ken Burns 缩放（2026-09-02 用户打回教训，纯视频定案）**；交付前抽帧+0.6s 帧差自检确认无静止段
+- 画面必须"活的"（星星闪/粒子动/Ken Burns），不能静态
 - 场景切换要连贯（同主题+交叉溶解），不要硬切跳跃
 - 金句是唯一文字，位置/时长要配音频节奏
 
@@ -397,7 +515,7 @@ python scripts/streaming_pipeline.py -f script.txt --voice {voice} --rate {rate}
 - 价值型：「如何{结果}（不踩{坑}）」
 - 反常识型：「冷知识：{大众做法}其实是错的」
 
-### 商品清单内容化
+### 商品清单内容化（⚠️ 2026-09-19 已废止：小红书不再出商品文件，本节仅历史参考）
 用价值等式把 ≤100 元商品嵌进内容场景，而非硬挂——「书里提到的行动清单，橱窗帮你整理好了，均价 30 块」，低客单+互惠降决策门槛。
 
 ### 心理学弹药（可选叠加）
@@ -417,7 +535,6 @@ python scripts/streaming_pipeline.py -f script.txt --voice {voice} --rate {rate}
 交付模式：
 - progressive（默认）：30秒内出第1章音频，后台继续生成后续章节
 - full：等全部生成完一次性交付
-交付通道：≤30MB 飞书 --video 直发（30MB 为 API 硬限，错误码 234006）；>30MB 走扣子云盘兜底（uploads 中转目录 → 004 file_upload 原画质），禁止无限压缩
 
 ---
 
@@ -433,7 +550,7 @@ python scripts/streaming_pipeline.py -f script.txt --voice {voice} --rate {rate}
 | scripts/quality_gate.py | 质量门（字数/重复/金句去重/markdown 残留） | Step 2 生成前 |
 | scripts/output_verify.py | 输出验证门（标题残留/时长偏差/可解码） | TTS 生成后 |
 | scripts/harness.py | 主控串联全流程（fail-closed） | cron/批量推荐入口 |
-| scripts/video_composer.py | 正文视频合成（纯视频默认：实拍原样播放+字卡+章节时间轴+情绪调色；--legacy-stills 才退回 Ken Burns） | Step 5 |
+| scripts/video_composer.py | 正文视频合成（Ken Burns+字卡+章节时间轴） | Step 5 |
 | scripts/scene_selector.py | 主题选择（标记+加权关键词） | Step 4 |
 | scripts/scene_library.py | 素材库（本地→缓存→下载→desert 兜底） | Step 4 |
 | scripts/scene_fetcher.py | Pexels API 素材下载（需 PEXELS_API_KEY） | Step 4 |
@@ -442,9 +559,6 @@ python scripts/streaming_pipeline.py -f script.txt --voice {voice} --rate {rate}
 | scripts/text_layers.py | 金句字卡 PIL 预渲染 | Step 5 |
 | scripts/ted_director.py | TED 风格分段导演 | Step 2 |
 | scripts/speed_probe.py | 语速实测 | Step 2 |
-| scripts/qsv_encode.py | 高清交付 x265 转码（Intel QSV 硬编→软编回退；内含「视频流≥音频流」tpad 兜底） | 交付 |
-| scripts/tempo_normalize.py | TTS 时长归一（atempo）+ 响度对齐（loudnorm -16，与 MP4 音轨同标尺） | Step 3 后 |
-| scripts/check_ai_disclosure.py | AI 声明门禁 4 项（片尾有语音/视频流≥音频流/声明响度差≤1.5dB/含关键词） | 交付前必跑 |
 | scripts/deliver.py | 按时长压缩/分层（可选工具） | 交付 |
 | scripts/config_loader.py | 配置加载（被 pipeline 自动调用） | 内部依赖 |
 脚本间依赖关系：
@@ -466,22 +580,24 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 
 > 交付前逐项打勾，任何一项 FAIL 即禁止交付（重做后再验）。结构借鉴 ECC security-review 三段式：FAIL（禁止做的事）→ PASS（必须做的事）→ 验证清单（逐项打勾）。
 
-### 1. 素材审核（禁真人/禁现代城市）
+### 1. 素材审核（⚠️ 2026-09-18 19:12 用户拍板后口径已放宽 · 本条优先于下方历史描述）
 
-#### FAIL：禁止
-- ❌ 真人/人物素材（汉服人物、人像、有人物的场景）——用户明确要求画面纯景色
-- ❌ 远景含现代城市/高楼/公路/电线（Pexels 高清图远景常带城市，仅看缩略图会漏）
-- ❌ 地域错配（欧洲人物配故宫 palace 素材——拿破仑传曾误配故宫被抓包）
+#### FAIL：禁止（**硬门槛只剩两条**）
+- ❌ **真人正脸**（五官清晰可辨的人脸；**手/手臂/背影/侧影/远景小人一律不算**，不拦）
+- ❌ **硬缺陷**：音画错位 / 坏帧 / 黑场 / 漏帧
+- （历史遗留的「禁任何真人部位」「禁现代城市/车辆/招牌」「禁地域年代错配」**均已作废** —— 降为**记录项**，不阻塞出片；
+  旧要求里的 `scripts/scan_faces.py`、`scripts/scan_person.py` **在仓库中不存在**，不要再引用、不要再跑 HOG 手部门禁）
 
 #### PASS：必须
-- ✅ 园林/山水/竹林/古建/静物（无人物）才可用
-- ✅ 素材下载后拼图目检（PIL 4×3 缩略图 + vision 逐张确认无真人/现代元素）再入库
-- ✅ 选场景先想人物国家/地域：中国帝王将相→palace；欧洲战争→ww2；欧洲艺术→starry/library；自然→desert/forest/ocean/snow/pasture
+- ✅ **整池 VL 体检**：`python3 /root/.hermes/scripts/pool_certify.py "assets/scenes/book_<书名>" 5`
+  —— 整段**均匀 8 帧 + 全部 YOLO 命中点**（⚠️ 只抽"命中前 3 帧"会漏掉中后段的脸 → 整片重渲）
+- ✅ 只有体检结果里 `face` 的一律隔离；`non_japan` / `modern` **只记录不拦**（VL 判地域不可信：人工校准 4 帧错 2 帧）
+- ✅ **目录名一律不可信**：`japanese_futon_morning/04` 实为西式早午餐、`train_window_japan/06` 实为超市 —— 必须看画面
 
 #### 验证清单
-- [ ] 每张入库素材 vision 目检：无真人、无现代城市
-- [ ] 远景放大确认（不止看缩略图）
-- [ ] 选题池 tsv 场景字段与书目地域匹配
+- [ ] 体检覆盖全池（报告写「覆盖 N / 总 M 段」），**判定数非 0**（空报告/全 err = 没跑）
+- [ ] 隔离清单落盘 `assets/scenes/book_<书名>_excluded.json`
+- [ ] 选材后检查 `/tmp/qc_dups_unresolved.json` 不存在（同源重复护栏）
 
 ### 2. 视频规格（1080p 红线/像素格式/faststart）
 
@@ -499,7 +615,7 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 - [ ] `ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0` 返回 `1080,1920`
 - [ ] `ffprobe -v error -select_streams v -show_entries stream=pix_fmt -of csv=p=0` 返回 `yuv420p`
 - [ ] `ffprobe -v error -show_entries format=duration` 可读（未损坏）
-- [ ] 文件大小 ≤30MB（飞书硬限 234006）；>30MB 走扣子云盘兜底而非继续压缩
+- [ ] 文件大小 <30MB（飞书限制）
 
 ### 3. 金句与文字（真实原文/无乱码）
 
@@ -509,7 +625,7 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 
 #### PASS：必须
 - ✅ 金句=书中原句或凝练提炼，可查证
-- ✅ 字卡/开篇渲染后**抽帧 vision 验证**无乱码再交付（`ffmpeg -i out.mp4 -ss 25 -frames:v 1 check.jpg`——`-ss` 放 `-i` 后为精确 seek；放前面是 fast seek 会偏差数秒，漏掉短时字卡窗口）
+- ✅ 字卡/开篇渲染后**抽帧 vision 验证**无乱码再交付（`ffmpeg -ss 25 -i out.mp4 -frames:v 1 check.jpg`）
 
 #### 验证清单
 - [ ] 金句字卡与讲书稿一致（无编造）
@@ -534,6 +650,74 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 
 ---
 
+## 七·补、2026-09-20 血案与根治（《北上》单跑，一天 3 次渲染）
+
+**血案**：同一篇返工两次（v1→v2→v3），每次 ~12min 渲染 + ~20min 终审。
+**根因**：素材体检（`pool_certify.py`）的**单遍 VL 会把可辨识人脸判成"背影"** —— "船上有人"类片段系统性漏判
+（船头戴墨镜男子、侧脸船夫），等成片终审的 YOLO 命中簇复核才暴露。
+
+**根治（已落地）**：
+1. **渲染前人脸预检（新增·必做）**：
+   `python3 /root/.hermes/scripts/pre_render_face_check.py --pool "assets/scenes/book_<书名>" --list <入选片段> --frames 3`
+   —— 确定性 Haar 级联（正脸/侧脸/上半身），高召回、零 API 成本、6 片 25 秒级；命中导出**原分辨率放大裁剪图**到 `/tmp/precheck_face/crops/`。
+   **退出码 1 = 有命中 → 逐张裁决后才可渲染**（已写进早/晚生产班 prompt 的 ⓪ 步）。
+   报告带 **🔴强信号 / ⚪弱信号** 分级（同一位置被 ≥2 个级联命中 = 强）：**先看强信号**，但 ⚠️ **弱信号 ≠ 干净**
+   —— 实测 `canal_wharf_pier/05` 只有弱信号却确实是含人脸的坏片段，**不能只看强信号就放行**（宁可多看，不可漏）。
+   —— 🔴 **强制执行细则见 `references/hard-gate-face-and-source-purity.md`**（2026-09-21《额尔古纳河右岸》事故固化）：
+   —— 💰 **VL 成本治理见 `references/vl-cost-optimization.md`**（2026-09-22 降费改造：召回层 qwen3-vl-flash + 可疑项 qwen-vl-max 复判 + 判定缓存；改模型/改措辞前必过阳性对照）：
+   **必须按目录/片段分组，把所有含 frontal 类命中的片段逐段看完**；只挑强信号看已造成过一次交付版含正脸（196 命中只看了 12 张，真脸在跳过的 184 张里）。该文另含判据（墨镜/小脸都算、存疑即换）、采样密度陷阱（片内中后段出现的人漏检）、
+   英文泛词抓素材导致全球污染（目录名一律不可信）与处置口径（正脸必须撤换 / 现代·地域错配仅记录级）。
+   已知误报模式：毛笔笔锋/书法字迹/红格稿纸纹理会被 frontal 级联误报（`chinese_old_book/01` 实测 4 张裁剪图全是写字，无脸）✓
+   真值验证：对当天两个元凶 `canal_river_china/03`（墨镜男子正脸）、`wooden_boat_river/06`（侧脸船夫）**全部命中** ✓
+2. **裁决铁律（007 当天自己犯过）**：看命中帧一律**裁人物区、按原分辨率放大**，**禁用缩放拼图** ——
+   540px 拼图会把正脸看成"侧影/远景小人"；VL 的 "NO" 同样不可信（实测两次假阴性）。**只看缩放拼图 = 没看**。
+3. `compose_book.py` 修复：`if __name__ == "__main__": main()` 原先排在 `pick_items_dedup` **定义之前**
+   → 以脚本运行必 `NameError`（import 方式不报错，故此前测试漏掉、005 当天踩到）。现已移到文件末尾。
+4. `quality_gate.py` 修复：重复段检测**跳过整行标注**（如 `【画面：<目录名> —— 描述】`）—— 否则同一篇里两条
+   相同标注行会被判"注水"、fail-closed 卡死合成（004 反复用同一标注行是常态）。
+5. **切章只认单 `#`**：讲书稿定稿（书名/章节都是 `##`）**不能直接喂** compose_book → 必须先转「合成用稿」
+   （书名降 `##` 不计数、各章升 `#`，章数须 == 映射表章数），否则报 `标题数 ≠ 映射表章数` 直接退出。
+   纯汉字数也影响：字数口径按**非空白字符**（≈004 自报值）。
+6. **BGM 免登录源兜底**：云端 agent 拿不到合规 BGM 时，本机直取
+   `https://incompetech.com/music/royalty-free/mp3-royaltyfree/<曲名>.mp3`（Kevin MacLeod，CC-BY 4.0 可商用，需署名）。
+   ⚠️ **国内下载极慢、单次 curl 会截断** → 必须**断点续传 + 校验字节 == Content-Length**（截断源会产出 93s 短曲）。
+   脚本：`bgm_download.py`（续传+完整性校验）+ `bgm_fetch_process.py`（自动选 120–180s 循环友好片段：
+   首末 0.3s 与全曲均值差 ≤3dB；**找不到合规窗口就报失败，不硬出不合格件**）。
+
+## 七·补二、2026-09-21《朱元璋传》早班实战（⓪ 步首次上线即立功 + 字卡占位窗根治）
+
+**一、渲染前人脸预检（⓪ 步）首次实战 = 值回票价**
+- 83 镜跑 Haar 4 级联 → **命中 72 镜**（误报极高：雕像/兽脸/火焰/织物/麦浪/书写笔锋），但**逐张回原分辨率裁决**后确认 **6 段真问题**：
+  `chinese_old_town_street/03`（**戴眼镜男子清晰正脸**）、`/04`（耶路撒冷老城·驴夫驮德文货箱）、`/05`（欧式红砖楼前现代游客）、
+  `ancient_palace_chinese/01`|`/04`（**韩式宫殿游客人群**，含奔跑孩童）、`stone_lion_statue/03`（尼泊尔杜巴广场游客群）；
+  另 `war_drum_chinese` 整目录 = **布隆迪鼓手** → 整目录隔离。
+- ⚠️ **这 6 段 `pool_certify` 单遍 VL 全池体检（覆盖 200/200）全判 face=0 = 漏判** → 印证老问题；
+  **Haar 与 VL 互补**（Haar 高召回高误报、VL 会假阴性）→ **两道都要留**，⓪ 步不可省。
+- 误报判据：一次运行里 72/83 命中属正常，**必须逐张原分辨率裁决**（本轮 66/72 是误报）。
+- 已知 Haar 误报族：铜兽/门环/灯笼纹样、火焰、书写笔锋与书法纹理、麦浪/织物纹理、雕像。
+
+**二、字卡「末句金句片尾预留」窗口 bug（**130.2s** 事故）→ 已在仓库根治**
+- 症状：末句金句卡 + 署名行从 453.91s 一路挂到 **584.12s（130.2s）**，盖住整个尾声，并与「尾声」章节卡**叠字**。
+- 根因（`video_composer.py` 末句金句片尾预留块）：`_e = min(audio_dur-0.3, _w + max(2.4, audio_dur-_w-0.3))`
+  —— 末句离片尾远时 `max()` 取到 `audio_dur-_w-0.3`（本例 130.2s）→ 窗口被撑到片尾。
+  而下方 hold 逻辑**只在「距片尾 ≤18s」才允许保持到结尾**，占位块没遵守同一口径。
+- 修法：占位块改用同口径 `_hold_max = max(2.4, audio_dur-_w-0.3) if audio_dur-_w <= 18 else (6.0 if 短版 else 12.0)`；
+  并加**碰撞消解**——占位窗与已排章节卡重叠时放弃占位，交回 `_place_text_window` 找缝隙（防叠字）。
+- 回归：末句 453.91s / 音频 584.42s → **465.91s（12.00s）** ✓；距片尾 ≤18s 的既有「保持到结尾」行为不变 ✓。
+- **纪律**：渲染中**不改仓库脚本** → 005 用 `/tmp` 临时副本打 patch 出片，出片后 007 才改仓库（本轮即如此）✓
+
+**三、验收用「不同方法」才算独立**
+- 007 复核 005 的正脸结论时**不用同一套 YOLO/VL**，改用 Haar + 原分辨率裁剪亲看 → 命中全是误报族 → 与 005 的「真人正脸 0」**独立吻合** ✓
+- 交付件验收 = md5 逐位比对 + 独立跑门禁 + 用**不一样的方法**复验关键结论（同一方法复用两次不算独立）。
+
+**四、跨书黑名单又添 4 个「chinese 前缀挂错国别」**（《朱元璋传》癸档）
+- `chinese_old_town_street`（欧/中东）、`ancient_palace_chinese`（韩式）、`war_drum_chinese`（布隆迪=非洲）、
+  **`chinese_ancient_village`**（`/06` 阿尔卑斯石塔山村 + 红顶木屋；`/03` 疑似中东/高加索崖村；`/01` 含现代楼房与电力线）。
+- 教训（第 N 次）：**搜 `chinese X` 英文词，Pexels 大量返回东南亚/中东/非洲/欧洲内容** → 中国题材优先用**中性自然/器物词**
+  （水面、雨、芦苇、竹、油灯、灶火、叶丛）→ 写进备稿班抓素材改进项。
+- 口径提醒（09-18 19:12 用户拍板，**现行**）：**交付拦截轴只剩①真人正脸②硬缺陷**；
+  地域错配/现代物（汽车/建筑/外国招牌/智能手机）**一律记录级、不否决交付** —— 但**必须逐条记档**以便下一轮改进。
+
 ## 八、错误处理
 
 | 错误场景 | 处理方式 |
@@ -546,9 +730,8 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 | MP4 上传报「moov atom not found」 | 重压必须带 `-movflags +faststart`，ffprobe 验证可读再传 |
 | 播放器无法解码/打开出错 | 检查 pix_fmt，重压 `-pix_fmt yuv420p` |
 | 可灵生成失败（余额不足 code 1102 等） | 自动降级纯实景开篇，不影响正文与交付 |
-| 视频 >30MB 飞书拒收（234006） | crf 38 重压一次（保持 1080p）；仍超限走扣子云盘兜底，禁止无限压缩 |
+| 视频 >30MB 飞书拒收 | crf 36→38 重压，分辨率保持 1080×1920 |
 | 场景时间轴报 Numerical result out of range | 确认章节按 start 数字排序（chapters.sort），dry-run 验证时间轴 |
-| 用户要求换配音/换音色 | 重跑 streaming_pipeline + video_composer 全流程（字卡/场景时间轴按新音频重排），禁止只换音轨 |
 
 ---
 
@@ -563,48 +746,7 @@ book_info.py → AI 生成精读脚本（用 prompts/ 模板）→ content_filte
 
 详细年龄段参数、场景参数见 references/EXECUTION_GUIDE.md。
 
-## 十、Agnes 免费 AI 动态开篇（v2.5 新增）
-
-> **需求背景**：用户要"真实动态画面 + 免费 + 年代相符"。免费素材库（Mixkit/Pexels）全是现代拍摄；历史影像源（archive.org/Wikimedia）被墙。**Agnes AI（免费 key）生成纯场景动态画面**解决此死结。
-
-### 10.1 前置
-- Agnes 服务本地运行：`python server.py`（D:\AI软件\GitHub\agnes-video-generator，端口 8765）
-- `.env` 配 `AGNES_API_KEY`（免费注册 platform.agnes-ai.com，GitHub 一键登录）
-- 依赖：requests / easyocr（可选 OCR 校验）
-
-### 10.2 工作流（scripts/agnes_intro.py）
-```
-讲书稿开头（60秒口播文案）
-  → scenes_from_script() 拆场景（按句切分，每场景1-2句）
-  → make_prompt() 生成 prompt（关键：纯场景+无人物+无文字+年代风格）
-  → submit_simple() 提交 Agnes t2v 任务（duration=10，768x1152，audio/subtitle 关闭）
-  → wait_task() 轮询完成 → 下载每段视频
-  → ffmpeg concat 拼接（重编码 yuv420p）
-  → 混入 edge-tts 云健中文口播（-shortest）
-```
-
-### 10.3 prompt 铁律（防翻车——实测教训）
-| 问题 | 解法 |
-|------|------|
-| 画面太假（AI感）| 负面词：卡通/超现实/现代元素/高饱和 |
-| 恐怖谷（人脸）| **纯场景空镜+远景大全景+无人物**（负面词硬禁人物/人脸/生物）|
-| 英文字幕乱码（AI 会烧录伪英文）| prompt 中英文双重重禁：`NO TEXT, NO CAPTION, NO SUBTITLE, NO WATERMARK, NO SIGN, NO LETTERS` |
-| 旁白是英文 | 提交参数 `audio_enabled=False, subtitle_enabled=False`（旁白用本地 edge-tts 云健替换）|
-| duration 非法 | 仅支持 [5, 10, 15, 18, 20] |
-| 提交 422 | multipart 必须带 `files={'x': ('', '')}` |
-
-### 10.4 成品规格
-- 60 秒 = 5-6 段 × 10 秒（场景不足时末段 tpad 延长）
-- 竖版 768×1152（Agnes 输出 832×1088 左右）
-- 中文口播：edge-tts zh-CN-YunjianNeural（历史类沉稳男声）或百炼设计音色
-- **成本 0 元**（免费 key + 免费口播）
-
-### 10.5 与免费实景版（纯视频，2026-09-02 起默认）的关系
-- **历史/年代类**（素材库无年代感）→ Agnes 纯场景 AI 动态（本工作流）
-- **通用类** → 纯视频免费版（assets/scenes/<theme>/video 实拍原样播放，默认）；旧 Ken Burns 静态图路径仅 `--legacy-stills` 保留
-- 可灵（付费）仍仅爆款书使用
-
-## 十一、文件结构
+## 十、文件结构
 
 ```
 bookmadebook/
@@ -620,7 +762,6 @@ bookmadebook/
     ├── quality_gate.py / output_verify.py / harness.py          ← 质量门 + 验证门 + 主控
     ├── streaming_pipeline.py / speed_probe.py / voice_design.py / bgm_selector.py  ← TTS 链
     ├── video_composer.py / scene_selector.py / scene_library.py / scene_fetcher.py / text_layers.py / ted_director.py  ← 视频链
-    ├── agnes_intro.py                                           ← 60秒开篇·Agnes免费AI动态画面（0元）
     ├── book_info.py / book_fetcher.py / content_filter.py / cache_manager.py / config_loader.py / deliver.py
     └── gen_cosy.py / tts_cosy.py                                ← 设计音色 TTS（Qwen3）
 ```
