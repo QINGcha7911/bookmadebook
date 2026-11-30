@@ -30,7 +30,7 @@
 
 | 示例 | 风格 | 时长 | 说明 |
 |------|------|------|------|
-| [骆驼祥子 · 45 分钟完整版](examples/骆驼祥子-45分钟.mp3) | TED 长表单集 | 44 min | 8 章结构，−16.4 LUFS，8 个真实章节标记 |
+| [骆驼祥子 · 45 分钟完整版](https://github.com/QINGcha7911/bookmadebook/releases/download/v2.7.0/camel-xiangzi-45min.mp3) | TED 长表单集 | 44 min | 8 章结构，−16.4 LUFS，8 个真实章节标记 |
 | [骆驼祥子 · 第 1 集](examples/骆驼祥子-9分钟.mp3) | TED 单集 | 9 min | 系列化默认档位 |
 | [活着 · TED 演讲版](examples/活着-TED演讲版.mp3) | TED | 9 min | 情绪层 + 停顿 + 金句垫乐 |
 | [小王子 · 儿童睡前版](examples/小王子-儿童睡前版.mp3) | 亲子 | 2.5 min | 慢速 + 内容过滤 |
