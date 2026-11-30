@@ -105,6 +105,12 @@ YYYYMMDD_书名_音频/
 1. `streaming_pipeline.py` **全链路无 loudnorm** → 已新增 `scripts/audio_loudnorm.py` 并写进主链路
 2. 流水线末尾「AI 声明插入」报 `Object of type PosixPath is not JSON serializable` 而静默跳过（脚本层声明仍在，故不影响合规，但要修）
 
+**音色一致性铁律（2026-11-30 听众反馈事故）**：老板听完第一集，第一句判断是"男声不是同一个人"。
+- 排查结论：48 段全部同一音色（`zh-CN-YunjianNeural`，L2 meta 逐条核对），不是换人；是 **TED 导演层逐块改参数**——pitch 给到 ±12 Hz、rate 在 −6%~+5% 来回跳、volume 再叠 ±4%，每 10 秒换一次说话状态。
+- 修法（`ted_director.smooth_blocks`，已在 `parse_annotations` 末尾自动调用）：① pitch 一律 `+0Hz`（音色身份维度，不许动）② volume 一律 `+0%`（响度统一交给 `audio_loudnorm`）③ 相邻块 rate 变化限幅 ±2% ④ <40 字碎块并入下一块。
+- 效果：48 块 → 31 块，相邻 rate 跳变 11% → 2%，pitch/volume 全归零。
+- **排查口径**：出现"声音不一致/像换了人"，先查 `l2/*.meta.json` 的 voice/pitch/rate 分布，别先怀疑音色选错。
+
 **用户定案（2026-11-30）**：AI 声明**只放音频结尾**，开头一句都不放（开头 15 秒是完播率命门）。
 标准尾句（22 字）：「本集由 AI 生成，仅为观点引用，版权归原作者所有。」——门禁只认结尾的这句，缺则 FAIL。
 

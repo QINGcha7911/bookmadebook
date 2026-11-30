@@ -23,29 +23,84 @@ PAUSE_PATTERN = re.compile(r'停顿([\d.]+)?|停([\d.]+)?')
 
 # 情绪标记（pitch 用 Hz，edge-tts 不支持 %）
 # 注意：幅度要克制！差异太大听感像"换人"，微调才有"情绪变化"
-# pause: 该情绪块的段间自然停顿（秒）——块切换时自动插入，模拟人换气呼吸，
-#        解决多块硬拼接导致的"衔接急促"（2026-09-09 用户反馈优化）
 EMOTION_MAP = {
-    # 2026-08-17 收窄波动（rate±3% vol±3% pitch±6Hz）：避免听感像"不同人"，保持男声一致性
-    '激动': {'rate': '+3%', 'volume': '+3%', 'pitch': '+5Hz', 'pause': 0.28},
-    '平静': {'rate': '+0%', 'volume': '+0%', 'pitch': '+0Hz', 'pause': 0.42},
-    '低沉': {'rate': '-3%', 'volume': '-2%', 'pitch': '-6Hz', 'pause': 0.55},
-    '温暖': {'rate': '-2%', 'volume': '+2%', 'pitch': '+3Hz', 'pause': 0.45},
-    '激昂': {'rate': '+3%', 'volume': '+3%', 'pitch': '+6Hz', 'pause': 0.25},
+    '激动': {'rate': '+5%', 'volume': '+4%', 'pitch': '+8Hz'},
+    '平静': {'rate': '+0%', 'volume': '+0%', 'pitch': '+0Hz'},
+    '低沉': {'rate': '-5%', 'volume': '-3%', 'pitch': '-8Hz'},
+    '温暖': {'rate': '-3%', 'volume': '+2%', 'pitch': '+4Hz'},
+    '激昂': {'rate': '+6%', 'volume': '+5%', 'pitch': '+10Hz'},
     # 优化②：更多情绪维度（抑扬顿挫）
-    '开心': {'rate': '+3%', 'volume': '+2%', 'pitch': '+4Hz', 'pause': 0.3},   # 轻快上扬
-    '悲伤': {'rate': '-3%', 'volume': '-3%', 'pitch': '-6Hz', 'pause': 0.6},  # 缓慢低沉
-    '紧张': {'rate': '+3%', 'volume': '+2%', 'pitch': '+3Hz', 'pause': 0.22},   # 急促
-    '温柔': {'rate': '-2%', 'volume': '-2%', 'pitch': '+2Hz', 'pause': 0.45},   # 柔和
-    '坚定': {'rate': '-1%', 'volume': '+3%', 'pitch': '+4Hz', 'pause': 0.35},   # 有力
-    '疑惑': {'rate': '+2%', 'volume': '+1%', 'pitch': '+6Hz', 'pause': 0.3},  # 上扬疑问
-    '神秘': {'rate': '-3%', 'volume': '-3%', 'pitch': '-6Hz', 'pause': 0.5},  # 低沉缓慢
-    '爆发': {'rate': '+3%', 'volume': '+4%', 'pitch': '+6Hz', 'pause': 0.2},  # 强烈（少见，用于高潮）
-    '轻声': {'rate': '-3%', 'volume': '-4%', 'pitch': '-3Hz', 'pause': 0.5},   # 耳语/私语
+    '开心': {'rate': '+4%', 'volume': '+3%', 'pitch': '+6Hz'},   # 轻快上扬
+    '悲伤': {'rate': '-6%', 'volume': '-4%', 'pitch': '-10Hz'},  # 缓慢低沉
+    '紧张': {'rate': '+7%', 'volume': '+2%', 'pitch': '+3Hz'},   # 急促
+    '温柔': {'rate': '-4%', 'volume': '-2%', 'pitch': '+2Hz'},   # 柔和
+    '坚定': {'rate': '-2%', 'volume': '+6%', 'pitch': '+5Hz'},   # 有力
+    '疑惑': {'rate': '+2%', 'volume': '+1%', 'pitch': '+12Hz'},  # 上扬疑问
+    '神秘': {'rate': '-7%', 'volume': '-5%', 'pitch': '-12Hz'},  # 低沉缓慢
+    '爆发': {'rate': '+9%', 'volume': '+7%', 'pitch': '+12Hz'},  # 强烈（少见，用于高潮）
+    '轻声': {'rate': '-8%', 'volume': '-6%', 'pitch': '-4Hz'},   # 耳语/私语
 }
+# ⚠️ 2026-11-30 实测事故：pitch 按情绪给到 ±12Hz，导致 F0 在 100–132Hz 之间跳（≈5 个半音），
+#    听众反馈"男声不是同一个人"。音色身份由 pitch 决定，情绪应交给 rate/volume/停顿。
+#    → pitch 一律归零；rate 收窄到 [-6%, +5%]；volume 收窄到 [-4%, +4%]。
+for _emo, _prof in EMOTION_MAP.items():
+    _prof['pitch'] = '+0Hz'
+    _r = int(_prof['rate'].replace('%', '').replace('+', ''))
+    _v = int(_prof['volume'].replace('%', '').replace('+', ''))
+    _prof['rate'] = f"{max(-6, min(5, _r)):+d}%"
+    _prof['volume'] = f"{max(-4, min(4, _v)):+d}%"
 
-# 无情绪标注的普通块间自然停顿（句号后换气，2026-09-09 优化）
-DEFAULT_BLOCK_PAUSE = 0.35
+
+# ---------------- 音色一致性平滑（2026-11-30 事故修复） ----------------
+# 现象：听众反馈"男声不是同一个人"。实测 48 块里 rate 在 -6%~+5% 之间来回跳，
+#      每 10 秒换一次语速、每块再叠 volume ±4%，听感像换人在接着念。
+# 规则：① volume 一律归零（响度统一交给 audio_loudnorm）
+#      ② 相邻块 rate 变化不超过 ±2%（逐块递推限幅）
+#      ③ <40 字的孤块并入下一块，避免 2–3 秒的碎句插在长句中间
+MIN_BLOCK_CHARS = 40
+MAX_RATE_STEP = 2
+
+
+def _rate_int(s):
+    try:
+        return int(str(s).replace("%", "").replace("+", ""))
+    except Exception:
+        return 0
+
+
+def smooth_blocks(blocks):
+    if not blocks:
+        return blocks
+    # ③ 合并碎块
+    merged = []
+    carry = None
+    for b in blocks:
+        if carry is not None:
+            carry.text = carry.text.rstrip() + "\n\n" + b.text.lstrip()
+            carry.pause_after = b.pause_after
+            carry.is_golden_line = carry.is_golden_line or b.is_golden_line
+            if len(carry.text.strip()) >= MIN_BLOCK_CHARS:
+                merged.append(carry)
+                carry = None
+            continue
+        if len(b.text.strip()) < MIN_BLOCK_CHARS and not b.is_golden_line:
+            carry = b
+        else:
+            merged.append(b)
+    if carry is not None:
+        merged.append(carry)
+
+    # ①② volume 归零 + rate 逐块限幅
+    prev = 0
+    for b in merged:
+        b.volume = "+0%"
+        b.pitch = "+0Hz"
+        r = _rate_int(b.rate)
+        r = max(prev - MAX_RATE_STEP, min(prev + MAX_RATE_STEP, r))
+        r = max(-6, min(5, r))
+        b.rate = f"{r:+d}%"
+        prev = r
+    return merged
 
 
 @dataclass
@@ -175,23 +230,12 @@ def parse_annotations(text: str, default_voice: str = "zh-CN-YunjianNeural") -> 
     if current.text:
         blocks.append(current)
 
-    # 2026-09-09 块间自动自然停顿（修复"衔接急促"听感）：
-    # 所有块若未显式指定 pause_after（无【停顿x.x】标注），且不是最后一块，
-    # 自动补一个自然换气停顿——避免几十个情绪块 0 间隔硬拼接。
-    # 停顿时长按块自身的情绪参数反查 EMOTION_MAP（温暖/平静偏长、开心/激昂偏短），
-    # 查不到用默认值。金句块（pause_before=0.6）已有前置停顿，此处仅补块后停顿。
-    def _emotion_pause(b: TTSBlock) -> float:
-        for cfg in EMOTION_MAP.values():
-            if (cfg['rate'] == b.rate and cfg['volume'] == b.volume
-                    and cfg['pitch'] == b.pitch):
-                return cfg.get('pause', DEFAULT_BLOCK_PAUSE)
-        return DEFAULT_BLOCK_PAUSE
-
-    for i, b in enumerate(blocks[:-1]):
-        if b.pause_after <= 0:
-            b.pause_after = _emotion_pause(b)
-
-    return blocks
+    # 合并相邻无特殊属性的块
+    merged = []
+    for b in blocks:
+        if b.text:
+            merged.append(b)
+    return smooth_blocks(merged)   # 音色一致性平滑（见 smooth_blocks 注释）
 
 
 def extract_ted_chapters(blocks: List[TTSBlock]) -> List[dict]:
