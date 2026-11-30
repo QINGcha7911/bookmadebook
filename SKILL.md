@@ -27,7 +27,8 @@ requires: python>=3.10
 
 ```
 选题 → 讲书稿（prompts/audio_ted_mode.txt）→ audio_gate 门禁
-     → TTS（streaming_pipeline）→ audio_ai_label 打标 → 交付五件套
+     → TTS（streaming_pipeline --style ted）→ audio_loudnorm 响度归一
+     → audio_ai_label 打标 → 交付五件套
 ```
 
 | 步骤 | 命令 | 通过判据 |
@@ -35,6 +36,7 @@ requires: python>=3.10
 | 写稿 | `prompts/audio_ted_mode.txt`（派单附全文） | — |
 | 稿件门禁 | `python3 scripts/audio_gate.py 讲书稿.txt --book <书名>` | **exit 0**（`✅ 可进 TTS`）；FAIL 禁进 TTS |
 | 配音 | `python3 scripts/streaming_pipeline.py -f 稿.txt --voice husky_tender` | −16 LUFS、4.4 字/秒（atempo ±3%） |
+| **响度归一** | `python3 scripts/audio_loudnorm.py 音频.mp3` | **−16 ±0.6 LUFS**；`streaming_pipeline` 全链路**没有 loudnorm**（2026-11-30 实测 TED 产出 −24.4 LUFS），不补必挂 |
 | AI 标识 | `python3 scripts/audio_ai_label.py 音频.mp3 --script 稿.txt --book <书名>` | 稿内有声明 + ID3 写入 `AIGC=AI-generated` |
 
 ### 交付树（替代原视频树）
@@ -52,11 +54,13 @@ YYYYMMDD_书名_音频/
 
 | 原书体量 | 单集 | 口播汉字 | 集数 |
 |---|---|---|---|
-| < 8 万字 | 6–8 min | 1,600–2,100 | 1 |
-| 8–20 万字 | 9–12 min | 2,400–3,200 | 1 |
-| 20–40 万字 | 13–16 min | 3,400–4,200 | 1–2 |
-| 40–80 万字 | 12–14 min/集 | 3,200–3,700 | 2–3 |
-| > 80 万字 | 12–14 min/集 | 3,200–3,700 | 4–6 |
+| < 8 万字 | 6–8 min | 1,330–1,780 | 1 |
+| 8–20 万字 | 9–12 min | 2,000–2,660 | 1 |
+| 20–40 万字 | 13–16 min | 2,890–3,550 | 1–2 |
+| 40–80 万字 | 12–14 min/集 | 2,660–3,110 | 2–3 |
+| > 80 万字 | 12–14 min/集 | 2,660–3,110 | 4–6 |
+
+> 字数按 **TED 模式实测 3.67 字/秒**折算（2026-11-30 实测：2003 字 → 546 s）。纯朗读 edge-tts 约 4.4 字/秒，用 `audio_gate.py --speed 4.4` 覆盖。**别用 4.4 给 TED 稿定字数，会把 9 分钟稿估成 7.6 分钟。**
 
 **单集永不超 16 分钟**：超了拆集，拆集反而涨订阅（有"下一集"钩子）；20 min+ 完播率崩、平台不给推荐。
 
@@ -83,6 +87,23 @@ YYYYMMDD_书名_音频/
 需要给某本做小红书短片时才走 `video_composer.py` + `scene_*` + `pool_certify.py` + `pre_render_face_check.py`——**脚本全部保留，不删**。
 但素材池 2026-11-28 已清空，每本视频要从零建池（30–40 min）+ 体检（11 min）+ 合成（12 min）+ 终审（20 min），返工一次 +40 min。
 ⇒ 结论：视频只对「值得当爆款引流的 1/10 本书」做，且**只做 60 秒开篇**，不做正文视频。
+
+### 首集端到端实跑（2026-11-30《骆驼祥子》第 1 集）
+
+| 环节 | 实测 |
+|---|---|
+| audio_gate | 2003 汉字 ≈ 7.6 min｜情绪 43 处/13 种（高能 12 / 低能 31）｜6 窗空窗 0｜**exit 0** |
+| TTS（YunjianNeural + ted） | 48 个表演块 → 58 段拼接，10 次停顿插入，48 章节标记，**546.5 s = 9.1 min** |
+| 输出验证 | 标题残留 corr=0.025（<0.5 ✓），时长偏差 0% |
+| 响度 | 原始 **−24.4 LUFS（不达标）** → loudnorm 三遍收敛到 **−16.4 LUFS ✓** |
+| ASR 复核 | 无「情绪/停顿/金句」注解泄漏（ted_director 已剥注解） |
+| AI 标识 | ID3 `AIGC=AI-generated` + `AIGC:label=explicit+implicit` 写入并读回验证 |
+
+**首跑暴露的两个真实缺陷（已记录，待修）**：
+1. `streaming_pipeline.py` **全链路无 loudnorm** → 已新增 `scripts/audio_loudnorm.py` 并写进主链路
+2. 流水线末尾「AI 声明插入」报 `Object of type PosixPath is not JSON serializable` 而静默跳过（脚本层声明仍在，故不影响合规，但要修）
+
+**教训**：edge-tts 7.2.7 对微软 TTS 端点返回 **403**（Sec-MS-GEC 令牌失效）→ `pip install -U edge-tts`（7.4.1）即恢复；不升级会表现为**每段重试**，看起来像"卡死"。
 
 ### 纯音频模式下作废的三条旧约束
 

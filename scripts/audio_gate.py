@@ -17,7 +17,8 @@ import json
 import re
 import sys
 
-SPEED = 4.4          # 字/秒，现行口径（atempo ±3%）
+SPEED = 3.7          # 字/秒，TED 模式实测口径（2026-11-30《骆驼祥子》：2003字→546s=3.67字/秒）
+                     # 纯朗读 edge-tts 默认约 4.4 字/秒；情绪标注降速后实测 3.67，用 --speed 可覆盖
 MIN_MIN, MAX_MIN = 6.0, 16.0
 WINDOW_SEC = 90.0
 
@@ -52,13 +53,17 @@ def spoken_text(raw):
             continue
         if s.startswith("#"):
             continue
-        if re.match(r'^【(画面|场景|情绪|停顿)[:：]', s):
+        # 【画面：…】整行是画面标注，不是口播 → 整行丢弃
+        if re.match(r'^(【画面|【场景)', s):
             continue
         if re.match(r'^【金句】', s):
             m = re.search(r'[「“](.+?)[」”]', s)
             keep.append(m.group(1) if m else re.sub(r'【[^】]*】', '', s))
             continue
-        keep.append(re.sub(r'【[^】]*】', '', s))
+        # 行内情绪/停顿标注 → 只剥掉标注本身，保留后面的口播文字
+        rest = re.sub(r'【[^】]*】', '', s).strip()
+        if rest:
+            keep.append(rest)
     return "\n".join(keep)
 
 
@@ -121,11 +126,15 @@ def check_emotion(raw):
 
 
 def main():
+    global SPEED
     ap = argparse.ArgumentParser()
     ap.add_argument("script")
     ap.add_argument("--book", default="")
+    ap.add_argument("--speed", type=float, default=SPEED,
+                    help="口播字/秒（默认 3.7=TED 实测；纯朗读可用 4.4）")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+    SPEED = a.speed
 
     raw = load(a.script)
     body = spoken_text(raw)
