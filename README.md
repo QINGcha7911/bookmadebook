@@ -1,183 +1,195 @@
 [![EN](README_EN.md)](README_EN.md) ｜ [中文](README.md)
 
-# 📚 Bookmadebook — 把没时间读的书，变成耳朵里的 15 分钟
+# 🎧 Bookmadebook — 把一本书变成一集能听的精读音频
 
-> AI 书籍精读音频生成 Skill | 全年龄段 · 多场景 · 多声音 · 多深度
-> 说一句话 → AI 推荐书 → 生成精读 → 转语音 → 开听！
+> **纯音频**书籍精读生成 Skill（Hermes Agent / Claude Code / Codex 通用）
+> 一句话 → 讲书稿 → 门禁 → TTS → 响度归一 → AI 声明 → 封面 + 章节，全链路命令行跑完
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
+[![Duration](https://img.shields.io/badge/duration-3%E2%80%93120%20min-green.svg)](#-时长自由选择)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![GitHub Stars](https://img.shields.io/github/stars/QINGcha7911/bookmadebook?style=social)](https://github.com/QINGcha7911/bookmadebook)
 
 ---
 
-## 🎯 你是否有这些困扰？
+## 这是什么
 
-- 📖 **买了书没时间读**，堆在书架落灰？
-- 🏃 **跑步/通勤时想听书**，但听书App只会干巴巴朗读原文？
-- 👶 **想给孩子讲故事**，但工作太忙没精力？或者想要用**爸爸妈妈自己的声音**讲？
-- 🧠 **听完就忘**，想要要点笔记？
+不是一个"读书 App"，是一套**可编程的讲书音频生产线**：
 
-**Bookmadebook 把任何一本书变成适合你当下场景的精读音频——30 秒出第一段，边生成边听。**
+- 你给书名 + 想要的时长（3 分钟到 2 小时，自由选）
+- 它写 TED 风格的讲书稿（有钩子、有起伏、每 2.5 分钟一个具体信息）
+- 过九项硬门禁（时长/钩子/密度/情绪/金句/禁词/AI 声明）
+- edge-tts 渲染成片 → EBU R128 归一到 **−16 LUFS** → 写 22 字 AI 声明 → 打 AIGC 元数据 + 真实章节标记
+- 输出：MP3 + 讲书稿 + 1400×1400 封面 + 标题简介 + 质检报告
 
-```
-你：帮我解读《原子习惯》，跑步时听
-AI：推荐 → 选书 → 生成精读 → 语音输出
-```
+全程无需人工剪辑，冷渲染 9 分钟音频约 2 分钟，45 分钟音频约 6.5 分钟。
 
 ---
 
-## 🎧 试听一下
+## 🎧 试听
 
-| 示例 | 场景 | 时长 | 亮点 |
+| 示例 | 风格 | 时长 | 说明 |
 |------|------|------|------|
-| 🎤 [活着-TED演讲版](examples/活着-TED演讲版.mp3) | TED风格/高三激励 | ~9min | **TED导演层**：语速起伏+停顿+智能BGM+情绪 |
-| 🌍 [励志英文-TED风格](examples/励志英文-TED风格.mp3) | 英文/励志 | ~0.7min | **英文自动选声**：Christopher男声+TED风格 |
-| 🧒 [小王子-儿童睡前版](examples/小王子-儿童睡前版.mp3) | 亲子/睡前 | ~2.5min | 儿童模式：慢速+互动+内容过滤 |
-| 📜 [孙子兵法-速览](examples/孙子兵法-速览.mp3) | 通勤 | ~1min | 速览模式 |
-| 🧠 [思考快与慢-精读](examples/思考快与慢-精读.mp3) | 深度学习 | ~2min | 深度精读 |
-| 📱 [原子习惯-成人-跑步](examples/原子习惯-成人-跑步.mp3) | 跑步 | ~3min | 跑步场景 |
+| [骆驼祥子 · 45 分钟完整版](examples/骆驼祥子-45分钟.mp3) | TED 长表单集 | 44 min | 8 章结构，−16.4 LUFS，8 个真实章节标记 |
+| [骆驼祥子 · 第 1 集](examples/骆驼祥子-9分钟.mp3) | TED 单集 | 9 min | 系列化默认档位 |
+| [活着 · TED 演讲版](examples/活着-TED演讲版.mp3) | TED | 9 min | 情绪层 + 停顿 + 金句垫乐 |
+| [小王子 · 儿童睡前版](examples/小王子-儿童睡前版.mp3) | 亲子 | 2.5 min | 慢速 + 内容过滤 |
+| [思考快与慢 · 精读](examples/思考快与慢-精读.mp3) | 深度 | 2 min | 深度精读模式 |
 
-> 💡 **2个新示例展示核心能力**：《活着》TED版=导演层全功能（情绪/停顿/BGM）；英文版=语言自动选声。
-
----
-
-## 🎬 真实产出案例（视频精读）
-
-> 以下均为本项目**实际生成并交付**的内容（非演示素材），含完整讲书稿、成片与文案。
-
-| 作品 | 时长 | 声音 | 画面主题 | 讲书稿 |
-|------|------|------|----------|--------|
-| ⚔️ [二战战史-人类最惨烈六年](examples/screenshots/ww2_video.png) | 10min | 云扬·史诗男声 | 战争史诗（士兵剪影/雪原/海面） | [讲书稿](examples/scripts/二战战史_讲书稿.md) |
-| 🏔️ [冬牧场-李娟散文](examples/screenshots/dongmuchang_video.png) | 10min | 晓晓·磁性女声 | 雪原牧场/牧民生活 | [讲书稿](examples/scripts/冬牧场_讲书稿.md) |
-| 🌌 [挪威极夜-人文地理](examples/screenshots/norway_video.png) | 10min | 晓晓·温柔女声 | 北极极夜（极光/雪原/蓝调时刻） | [讲书稿](examples/scripts/挪威极夜_讲书稿.md) |
-| 🦈 [亿万-围剿华尔街大白鲨](examples/screenshots/yiwan_video.png) | 10min | 云健·沉稳男声 | 华尔街金融（纽交所/交易大屏） | [讲书稿](examples/scripts/亿万围剿_讲书稿.md) |
-| 🍲 [慢煮生活-汪曾祺](examples/screenshots/zhishenshinei_video.png) | 10min | 晓晓·温柔女声 | 暖光家居/生活美学 | [讲书稿](examples/scripts/慢煮生活_讲书稿.md) |
-
-**完整成片已归档**：二战战史 / 冬牧场（10min & 45min）/ 挪威极夜 / 亿万 / 置身事内 / 慢煮生活 —— 全部通过质量门（时长偏差 0%、金句 4-6 条、AI 标识内置）。
-
-### 🎥 视频能力（v2.2.0+）
-- 1080×1920 竖版 + Ken Burns 动态运镜 + 交叉溶解
-- **19 个实景主题库**：北极极夜/华尔街金融/战争史诗/雪原牧场/沙漠星空/海洋/森林/暖光家居…（新增主题入库 GitHub 即永久复用）
-- 金句字幕（从讲书稿【金句】标记自动提取，去重后嵌入）
-- 章节标题浮层 + 封面抽帧 + 右下角 AI 生成内容标识（合规）
+> 全部示例均为**实际生成并交付**的成片，非演示素材。
 
 ---
 
-## ✨ 核心能力
+## 📏 时长自由选择
 
-| 能力 | 说明 |
-|------|------|
-| 🎙️ **父母声音克隆** | 录20秒 → 让爸爸妈妈用自己的声音给孩子讲故事（免费）|
-| 🧒 **全年龄段** | 0-3岁幼儿 → 18+成人，7级分级，内容安全过滤 |
-| 🎬 **多场景** | 通勤 / 跑步 / 睡前 / 亲子 / 深度学习 / 午休 |
-| 🎤 **多声音** | 5种内置中文声线，免费切换 |
-| 📏 **时长自选** | 3分钟速览 → 45分钟深度精读 |
-| 🚀 **流式交付** | 30秒听到第1章，后台续播，不等全量生成 |
-| 📝 **笔记输出** | 精读音频 + 同步生成笔记存入 Obsidian |
-| 🔍 **智能推荐** | 不知道听什么？说个话题，AI 推荐书 + 高光片段 |
-| 🛡️ **内容安全** | 儿童/青少年模式自动过滤暴力、恐怖、成人内容 |
-| ⚖️ **版权合规** | 精读=种草引流（非盗版），书源自公开信息/公版书/用户正版 |
+用户说多长就做多长，门禁只卡 **3 分钟下限**（防半成品），**上不封顶**。
+
+| 指定时长 | 口播汉字（3.7 字/秒） | 结构要求 |
+|---|---|---|
+| 3–8 min | 670–1,780 | 单一线索，1 个转折 |
+| 9–16 min | 2,000–3,550 | 2 个转折 + 1 处高潮（系列默认） |
+| 17–30 min | 3,770–6,660 | 3 个转折，3–4 章 |
+| 31–45 min | 6,880–10,000 | 4 个转折，5–6 章，**2 处小高潮** |
+| 46–90 min | 10,200–20,000 | 按有声书分「卷」，每 15 分钟可独立收听 |
+
+信息密度窗会随时长自适应（≤20 min 用 90 s 窗，≤45 min 用 150 s，更长用 180 s），否则长篇必然被误判「空洞」。
+
+---
+
+## 📊 45 分钟长表单集实测（2026-11-30）
+
+| 指标 | 读数 |
+|---|---|
+| 稿件 | 全文 11,259 汉字 / 口播 9,830 → 门禁 **FAIL 0 / WARN 0** |
+| 成片 | 2,648.8 s = **44.13 min**，190 个表演块拼接，偏差 0% |
+| 响度 | **−16.4 LUFS**，LRA 3.8 LU |
+| 章节 | 8 个真实章节（开场 0.00 / 第一章 2.14 / … / 尾声 37.85 min） |
+| 合规 | 开头零声明，结尾 43:59 起念 22 字 AI 声明，AIGC 元数据已写入 |
+| 交付 | 40.4 MB（> 30 MB 走网盘/平台直传，不硬压码率） |
+
+---
+
+## ⚙️ 技术链路
+
+```
+讲书稿.md
+   │
+   ├─ audio_gate.py          九项硬门禁（时长/钩子/起伏/密度/金句/禁词/AI 声明/章节）
+   │
+   ├─ ted_director.py        表演块切分 + 情绪表 + smooth_blocks（语速相邻限幅 ±2%，
+   │                         pitch 恒 +0Hz、volume 恒 +0% —— 变调=换人，禁止）
+   │
+   ├─ streaming_pipeline.py  edge-tts 逐块合成 → 拼接 → 章节标记 → 输出
+   │                         （L1/L2/L3 三级缓存，断点续跑）
+   │
+   ├─ audio_loudnorm.py      EBU R128 两遍法 → −16 LUFS
+   ├─ audio_ai_label.py      结尾 22 字声明 + AIGC 元数据
+   ├─ fix_chapters.py        按 # 标题重写真实章节（不必重渲染）
+   └─ make_audio_cover.py    Pillow 1400×1400 封面，零外部 API
+```
+
+### 九项硬门禁
+
+| 项 | 标准 |
+|---|---|
+| 时长 | 口播汉字折算 ≥3 min（3–16 正常；>16 仅提示完播率，不拦） |
+| 开场钩子 | 前 40 字禁「大家好／今天推荐／这本书叫」，第 0 秒即冲突 |
+| 情绪起伏 | ≥10 处标注、≥4 种、单一情绪 ≤50%、高能≥2 且低能≥2 |
+| 信息密度 | 自适应窗内「数字/引号对白/数量词」空窗率 ≤30% |
+| 金句 | 按时长 4–14 条，独占一行 |
+| 正文禁词 | 禁「本章／前面说过／正如刚才／接下来我们」 |
+| 结尾钩子 | 末 120 字含「下一集」 |
+| AI 标识 | 稿末 260 字内含 22 字声明 |
+| 章节 | 2–8 个 `#` 标题 |
 
 ---
 
 ## 🚀 快速开始
 
-### 1. 安装
+```bash
+git clone https://github.com/QINGcha7911/bookmadebook.git ~/.hermes/skills/productivity/bookmadebook
+pip install edge-tts mutagen pillow faster-whisper
+sudo apt install ffmpeg        # macOS: brew install ffmpeg
+```
 
 ```bash
-# Hermes Agent 用户
-git clone https://github.com/QINGcha7911/bookmadebook.git ~/.hermes/skills/productivity/bookmadebook
+# 1) 过门禁
+python3 scripts/audio_gate.py 讲书稿.md --book 骆驼祥子
 
-# 依赖
-pip install edge-tts mutagen
-sudo apt install ffmpeg   # macOS: brew install ffmpeg
+# 2) 渲染（后台跑，别用前台超时）
+python3 scripts/streaming_pipeline.py -f 讲书稿.md -o out.mp3 \
+        --voice zh-CN-YunjianNeural --style ted --mode full
+
+# 3) 响度归一 → 4) AI 声明打标 → 5) 章节校正 → 6) 封面
+python3 scripts/audio_loudnorm.py out.mp3
+python3 scripts/audio_ai_label.py out.mp3 --script 讲书稿.md --book 骆驼祥子
+python3 scripts/fix_chapters.py 讲书稿.md out_labeled.mp3 [concat_list.txt]
+python3 scripts/make_audio_cover.py cover.png "骆驼祥子" "老 舍" "副标题" "第二行" "9 分钟"
 ```
-
-### 2. 使用（说一句话就行）
-
-```text
-帮我解读《原子习惯》
-跑步时听《小王子》，8分钟
-给我6岁的女儿解读《西游记》，亲子模式
-我想听关于自律的书
-完整解读《乔布斯传》，45分钟
-用我的声音给孩子讲故事（附上录音）
-```
-
-### 3. （可选）配置
-
-```yaml
-# config.yaml
-age_group: adult        # toddler/preschool/primary_lower/primary_upper/middle_school/high_school/adult
-scene: commute          # commute/running/bedtime/parent_child/deep_learning/lunch_break
-depth: standard         # quick/standard/deep/full
-voice: auto             # auto/xiaoshuang/xiaoxiao/yunxi/yunjian/yunyang
-```
-
-> 💡 90% 用户不需要改配置，开箱即用。
 
 ---
 
-## 📖 详细文档
+## ✅ 合规
 
-- [配置说明](config.yaml)
-- [Roadmap](docs/ROADMAP.md)
-- [年龄段与内容安全](SKILL.md)
-- [Harness 执行框架架构](docs/harness-architecture.md)
+- **AI 声明只在结尾 22 字**：「本集由 AI 生成，仅为观点引用，版权归原作者所有。」
+- 开头零声明（开头 15 秒是完播率命门）
+- ID3 写入 `AIGC=AI-generated` + `AIGC:label=explicit+implicit`，平台可读
+- 封面同步小字「本集由 AI 生成，仅为观点引用」
+- 付费专辑定位写「精读/解读」，不写「讲书」
 
 ---
 
-## 🏗️ 项目结构
+## 🚧 边界
 
-```
-bookmadebook/
-├── SKILL.md              # 主技能文件（含全部配置）
-├── config.yaml           # 默认配置
-├── prompts/              # 各年龄段提示词模板（children 4级 + teen 2级）
-├── scripts/
-│   ├── book_info.py          # 书籍信息获取（豆瓣/维基/古登堡，全合法）
-│   ├── streaming_pipeline.py # 流式生成流水线（分段+章节标记+批量）
-│   ├── quality_gate.py       # 🛡️ Harness质量门：生成前校验（字数/重复/金句去重/markdown/版权）
-│   ├── output_verify.py      # 🛡️ Harness输出验证门：生成后校验（标题残留/时长偏差/完整性）
-│   ├── content_filter.py     # 内容安全过滤器（kids/adult 双模式）
-│   └── cache_manager.py      # 三级缓存（L1脚本/L2片段/L3成品）
-├── templates/            # 输出模板
-└── examples/             # 示例音频
-```
+- **不做视频**：v2.2 的视频合成链（`video_composer.py` / `scene_*`）为历史能力，代码保留但不在主链、不维护
+- **交付体积**：>30 分钟成片约 40 MB，飞书/微信传不了，走网盘或平台直传
+- **TTS 依赖**：edge-tts 走微软公开端点，需稳定网络；被限流时换时段重试
+- **不做盗版**：精读=观点引用与导读，书源为公版书 / 公开资料 / 用户自有正版
 
 ---
 
 ## 🗓️ 更新日志
 
 | 日期 | 版本 | 内容 |
-|------|------|------|
-| 2026-08-16 | v2.2.1 | 🚀 性能修复：zoompan 冗余计算消除（渲染提速，实测 175×175→213 帧）；DSH 独立审查驱动 P0+P1 七项修复（正则字数统计/缓存键/TED章节偏移/残缺文件校验/超时兜底/空输入保护） |
-| 2026-08-16 | v2.2.0 | ✨ 新增 2 个实景主题：`arctic` 北极极夜（极光/雪原/蓝调）、`finance` 华尔街金融（纽交所/交易大屏）；主题库达 19 个 |
-| 2026-08-14 | v2.2.0 | 🎬 视频合成器正式版：金句字幕自动嵌入、章节浮层、封面抽帧、AI 标识内置 |
-| 2026-08-13 | v2.1.0 | 🎧 10 分钟精读实战流程固化（讲书稿框架/声音选择/素材匹配） |
+|---|---|---|
+| 2026-11-30 | v2.7.0 | 🎧 **定位收敛为纯音频**：取消 16 分钟硬上限（3 min 起，上不封顶）；密度窗自适应；**修复音色不一致**（pitch/volume 归零，语速相邻限幅 ±2%，碎块合并）；**修复章节标记**（原实现一段一章，45 分钟稿写出 190 个假章节 → 现按 `#` 标题取真实偏移）；新增 `fix_chapters.py`；45 分钟长表单集实测通过 |
+| 2026-09-27 | v2.6.0 | 流水线优化：VL 复核成本、池地域审计、QC 三件套 |
+| 2026-08-16 | v2.2.1 | 性能修复：zoompan 冗余计算消除；DSH 独立审查驱动七项修复 |
+| 2026-08-14 | v2.2.0 | 视频合成器正式版（历史能力，已不维护） |
+
+---
+
+## 📁 项目结构
+
+```
+bookmadebook/
+├── SKILL.md                  # 主技能文件（定位/口径/工作流）
+├── prompts/audio_ted_mode.txt # 纯音频写稿模板
+├── scripts/
+│   ├── audio_gate.py         # 九项硬门禁
+│   ├── ted_director.py       # 表演块 + 情绪表 + 音色一致性
+│   ├── streaming_pipeline.py # 合成/拼接/章节
+│   ├── audio_loudnorm.py     # −16 LUFS 两轮归一
+│   ├── audio_ai_label.py     # AI 声明 + AIGC 元数据
+│   ├── fix_chapters.py       # 章节重写
+│   ├── make_audio_cover.py   # 1400×1400 封面
+│   ├── cache_manager.py      # L1/L2/L3 缓存
+│   └── (视频链, 归档不维护) video_composer.py / scene_*.py
+├── references/               # 口径与执行手册（14 篇）
+└── examples/                 # 示例音频
+```
 
 ---
 
 ## 🤝 贡献
 
-欢迎提交 Issue 和 PR！
+- 🐛 [提 Issue](https://github.com/QINGcha7911/bookmadebook/issues/new?template=bug_report.yml)
+- 💡 [提建议](https://github.com/QINGcha7911/bookmadebook/issues/new?template=feature_request.yml)
 
-- 🐛 遇到问题？[提 Issue](https://github.com/QINGcha7911/bookmadebook/issues/new?template=bug_report.yml)
-- 💡 有新想法？[提建议](https://github.com/QINGcha7911/bookmadebook/issues/new?template=feature_request.yml)
-- 📋 想一起开发？看 [Roadmap](docs/ROADMAP.md)
-
-**维护说明**：本项目由单人维护，通过 AI Agent 团队（Hermes/Codex）自动化处理 Issue 分类、Bug 修复和功能开发。回复速度取决于复杂度，感谢理解 🙏
+单人维护，Issue 由 AI Agent 团队（Hermes / Codex）分类与处理。
 
 ---
 
 ## 📄 License
 
 [MIT](LICENSE) © 2026 QINGcha7911
-
----
-
-## ⭐ Star 支持
-
-如果这个项目帮到了你，欢迎 Star ⭐ 和分享给需要的人！

@@ -1,154 +1,137 @@
-# 📚 Listen-Book — Turn books you never have time to read into 15-minute audio
+[![EN](README_EN.md)](README_EN.md) ｜ [中文](README.md)
 
-> AI book summary audio generator Skill | All ages · All scenarios · Multiple voices
-> Say one sentence → AI recommends → generates summary → converts to speech → listen!
+# 🎧 Bookmadebook — Turn a book into a listenable deep-dive episode
+
+> **Audio-only** book deep-dive skill (works with Hermes Agent / Claude Code / Codex)
+> One sentence → script → hard gates → TTS → loudness → AI disclosure → cover + chapters
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
+[![Duration](https://img.shields.io/badge/duration-3%E2%80%93120%20min-green.svg)](#-any-duration-you-ask-for)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 ---
 
-## 🎯 What problem does it solve?
+## What it is
 
-- 📖 Bought books but no time to read them?
-- 🏃 Want to listen to books while running/commuting, but audiobook apps just read the raw text?
-- 👶 Want to tell stories to your kids, but too busy? Or want **mommy/daddy's own voice** to tell the story?
-- 🧠 Forget what you listened to? Want notes?
+Not a reading app — a **programmable narration pipeline**:
 
-**Listen-Book turns any book into a summary audio tailored to your current scenario — first segment in 30 seconds, listen while it generates.**
+- You give a book title and a target duration (3 min to 2 h, your call)
+- It writes a TED-style script (hook in the first sentence, one concrete fact every 2.5 min)
+- Nine hard gates check duration / hook / density / emotional range / golden lines / banned phrases / AI disclosure
+- edge-tts renders audio → EBU R128 normalized to **−16 LUFS** → 22-character AI disclosure → AIGC metadata + real chapter marks
+- Output: MP3 + script + 1400×1400 cover + title/description + QC report
 
-```
-You: Summarize "Atomic Habits" for my run
-AI: Recommend → Pick book → Generate summary → Voice output
-```
+No manual editing. Cold render: ~2 min for a 9-minute episode, ~6.5 min for 45 minutes.
 
 ---
 
-## ✨ Core Features
+## 🎧 Listen
 
-| Feature | Description |
-|---------|-------------|
-| 🎙️ **Voice Cloning** | Record 20s → mommy/daddy's voice tells stories to kids (free) |
-| 🧒 **All Ages** | 0-3 years to 18+, 7 levels, content safety filter |
-| 🎬 **Multiple Scenarios** | Commute / Running / Bedtime / Parent-child / Deep learning / Lunch break |
-| 🎤 **Multiple Voices** | 5 built-in Chinese voices, free to switch |
-| 📏 **Duration Control** | 3-min quick summary → 45-min deep dive |
-| 🚀 **Streaming Delivery** | Hear chapter 1 in 30s, background continues, no waiting |
-| 📝 **Notes Output** | Audio + key notes auto-saved to Obsidian |
-| 🔍 **Smart Recommendation** | Don't know what to read? Say a topic, AI recommends books + highlights |
-| 🛡️ **Content Safety** | Kids/teens mode auto-filters violence, horror, adult content |
-| ⚖️ **Copyright Compliant** | Summary = "seeding" (not piracy), sources from public info/public domain/user's own books |
+| Sample | Style | Length | Notes |
+|--------|-------|--------|-------|
+| [Camel Xiangzi · 45 min](https://github.com/QINGcha7911/bookmadebook/releases/latest) | TED long-form | 44 min | 8 chapters, −16.4 LUFS |
+| [Camel Xiangzi · Ep.1](examples/骆驼祥子-9分钟.mp3) | TED single | 9 min | Series default |
+| [To Live · TED](examples/活着-TED演讲版.mp3) | TED | 9 min | Emotion layer + pauses |
+| [The Little Prince · bedtime](examples/小王子-儿童睡前版.mp3) | Kids | 2.5 min | Slow + content filter |
+
+All samples are real productions, not demos.
 
 ---
 
-## 🚀 Quick Start
+## 📏 Any duration you ask for
 
-### 1. Install
+Gate only enforces a **3-minute floor** to reject half-finished drafts. No upper bound.
+
+| Duration | Spoken chars (@3.7 ch/s) | Structure |
+|---|---|---|
+| 3–8 min | 670–1,780 | one thread, one turn |
+| 9–16 min | 2,000–3,550 | 2 turns + 1 climax (series default) |
+| 17–30 min | 3,770–6,660 | 3 turns, 3–4 chapters |
+| 31–45 min | 6,880–10,000 | 4 turns, 5–6 chapters, **2 minor climaxes** |
+| 46–90 min | 10,200–20,000 | audiobook-style "volumes" |
+
+Density windows adapt to length (90 s / 150 s / 180 s), otherwise long-form is always misjudged as "empty".
+
+---
+
+## 📊 Measured: 45-minute long-form (2026-11-30)
+
+| Metric | Value |
+|---|---|
+| Script | 11,259 chars total / 9,830 spoken → **0 FAIL / 0 WARN** |
+| Output | 2,648.8 s = **44.13 min**, 190 blocks concatenated, 0% drift |
+| Loudness | **−16.4 LUFS**, LRA 3.8 LU |
+| Chapters | 8 real chapters with true offsets |
+| Compliance | no opening disclosure, 22-char AI line at 43:59, AIGC tags written |
+
+---
+
+## ⚙️ Pipeline
+
+```
+script.md
+   ├─ audio_gate.py          nine hard gates
+   ├─ ted_director.py        block splitting + emotion table + voice-consistency smoothing
+   ├─ streaming_pipeline.py  edge-tts synthesis → concat → chapters (3-level cache)
+   ├─ audio_loudnorm.py      EBU R128 two-pass → −16 LUFS
+   ├─ audio_ai_label.py      22-char disclosure + AIGC metadata
+   ├─ fix_chapters.py        rewrite real chapter marks without re-rendering
+   └─ make_audio_cover.py    1400×1400 cover, pure Pillow
+```
+
+**Voice consistency rule** (learned the hard way): pitch is identity, not emotion. Every block is generated with `pitch=+0Hz` and `volume=+0%`; adjacent rate changes are clamped to ±2%; blocks under 40 chars are merged. Emotion is carried by rate and pauses only.
+
+---
+
+## 🚀 Quick start
 
 ```bash
-# Hermes Agent users
-git clone https://github.com/QINGcha7911/listen-book.git ~/.hermes/skills/productivity/listen-book
-
-# Dependencies
-pip install edge-tts mutagen
-sudo apt install ffmpeg   # macOS: brew install ffmpeg
+git clone https://github.com/QINGcha7911/bookmadebook.git ~/.hermes/skills/productivity/bookmadebook
+pip install edge-tts mutagen pillow faster-whisper
+sudo apt install ffmpeg        # macOS: brew install ffmpeg
 ```
 
-### 2. Use (just say one sentence)
-
-```text
-Summarize "Atomic Habits" for my run
-Summarize "The Little Prince" for my 6-year-old, parent-child mode
-I want to listen to books about discipline
-Full summary of "Steve Jobs", 45 minutes
-Use my voice to tell stories to my kids (attach a 20s recording)
-```
-
-### 3. (Optional) Configure
-
-```yaml
-# config.yaml
-age_group: adult        # toddler/preschool/primary_lower/primary_upper/middle_school/high_school/adult
-scene: commute          # commute/running/bedtime/parent_child/deep_learning/lunch_break
-depth: standard         # quick/standard/deep/full
-voice: auto             # auto/xiaoshuang/xiaoxiao/yunxi/yunjian/yunyang
-```
-
-> 💡 90% of users don't need to change config — works out of the box.
-
----
-
-## 🎬 Real Outputs (Video Summaries)
-
-> All items below were **actually generated & delivered** with this project (not demo assets), including full scripts, videos & copy.
-
-| Work | Length | Voice | Visual Theme | Script |
-|------|--------|-------|--------------|--------|
-| ⚔️ [WW2 History](examples/screenshots/ww2_video.png) | 10min | Yunyang·Epic male | War epic (soldier silhouettes/snowfield/sea) | [Script](examples/scripts/二战战史_讲书稿.md) |
-| 🏔️ [Winter Pasture](examples/screenshots/dongmuchang_video.png) | 10min | Xiaoxiao·Warm female | Snow pasture/nomadic life | [Script](examples/scripts/冬牧场_讲书稿.md) |
-| 🌌 [Norwegian Polar Night](examples/screenshots/norway_video.png) | 10min | Xiaoxiao·Soft female | Arctic (aurora/snowfield/blue hour) | [Script](examples/scripts/挪威极夜_讲书稿.md) |
-| 🦈 [Billions: Hunting the Wall Street Shark](examples/screenshots/yiwan_video.png) | 10min | Yunjian·Calm male | Wall Street finance (NYSE/trading screens) | [Script](examples/scripts/亿万围剿_讲书稿.md) |
-| 🍲 [Slow Life by Wang Zengqi](examples/screenshots/zhishenshinei_video.png) | 10min | Xiaoxiao·Warm female | Warm home/life aesthetics | [Script](examples/scripts/慢煮生活_讲书稿.md) |
-
-### 🎥 Video Pipeline (v2.2.0+)
-- 1080×1920 vertical + Ken Burns motion + crossfade
-- **19 real-scene theme libraries**: arctic/finance/ww2/pasture/desert/starry/ocean/forest/warm_home…
-- Quote subtitles auto-extracted from 【金句】 markers
-- Chapter title overlays + cover frame + AI-generated content badge (compliant)
-
-### 🗓️ Changelog
-
-| Date | Version | Content |
-|------|---------|---------|
-| 2026-08-16 | v2.2.1 | 🚀 Perf fix: zoompan redundant frames eliminated (175×175→213); 7 bug fixes driven by independent AI review |
-| 2026-08-16 | v2.2.0 | ✨ 2 new themes: `arctic` & `finance`; 19 themes total |
-| 2026-08-14 | v2.2.0 | 🎬 Video composer GA: quote subtitles, chapter overlays, cover frame, AI badge |
-
----
-
-## 📖 Documentation
-
-- [Configuration](config.yaml)
-- [Roadmap](docs/ROADMAP.md)
-- [Age groups & content safety](SKILL.md)
-
----
-
-## 🏗️ Project Structure
-
-```
-listen-book/
-├── SKILL.md              # Main skill file (all config)
-├── config.yaml           # Default config
-├── prompts/              # Age-group prompt templates (children 4 levels + teen 2 levels)
-├── scripts/
-│   ├── book_info.py          # Book info fetching (Douban/Wikipedia/Gutenberg, all legal)
-│   ├── streaming_pipeline.py # Streaming pipeline (segmentation + chapter markers + batch)
-│   ├── content_filter.py     # Content safety filter (kids/adult dual mode)
-│   └── cache_manager.py      # 3-level cache (L1 script/L2 segments/L3 final)
-├── templates/            # Output templates
-└── examples/             # Sample audio
+```bash
+python3 scripts/audio_gate.py script.md --book "Book Title"
+python3 scripts/streaming_pipeline.py -f script.md -o out.mp3 --voice zh-CN-YunjianNeural --style ted --mode full
+python3 scripts/audio_loudnorm.py out.mp3
+python3 scripts/audio_ai_label.py out.mp3 --script script.md --book "Book Title"
+python3 scripts/fix_chapters.py script.md out_labeled.mp3
+python3 scripts/make_audio_cover.py cover.png "Book" "Author" "sub" "line2" "9 min"
 ```
 
 ---
 
-## 🤝 Contributing
+## ✅ Compliance
 
-Issues and PRs welcome!
+- AI disclosure **only at the end**, 22 Chinese characters
+- ID3 `AIGC=AI-generated` + `AIGC:label=explicit+implicit`
+- Cover carries the same disclosure line
+- Paid albums are framed as "deep-dive / interpretation", never as unabridged narration
 
-- 🐛 Found a bug? [Open an Issue](https://github.com/QINGcha7911/listen-book/issues/new?template=bug_report.yml)
-- 💡 Have an idea? [Suggest a feature](https://github.com/QINGcha7911/listen-book/issues/new?template=feature_request.yml)
-- 📋 Want to help develop? See [Roadmap](docs/ROADMAP.md)
+---
+
+## 🚧 Limits
+
+- **No video**: the v2.2 video pipeline is legacy, kept but unmaintained
+- **File size**: a 45-min episode is ~40 MB — too big for chat apps, use cloud storage
+- **TTS**: relies on Microsoft's public edge endpoint; retry when rate-limited
+- **No piracy**: interpretations quote and comment; sources are public domain / public info / user-owned copies
+
+---
+
+## 🗓️ Changelog
+
+| Date | Version | Notes |
+|---|---|---|
+| 2026-11-30 | v2.7.0 | 🎧 Repositioned as **audio-only**: removed the 16-minute cap; adaptive density windows; **fixed inconsistent voice** (pitch/volume zeroed, ±2% rate clamp, short blocks merged); **fixed chapter marks** (was one-chapter-per-block → 190 fake chapters; now `#` headings with true offsets); added `fix_chapters.py`; 45-min long-form verified |
+| 2026-09-27 | v2.6.0 | Pipeline optimization, VL cost audit, QC suite |
+| 2026-08-16 | v2.2.1 | Performance fixes |
+| 2026-08-14 | v2.2.0 | Video composer (legacy, unmaintained) |
 
 ---
 
 ## 📄 License
 
 [MIT](LICENSE) © 2026 QINGcha7911
-
----
-
-## ⭐ Support
-
-If this project helps you, please ⭐ Star and share it!
