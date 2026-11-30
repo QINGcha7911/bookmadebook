@@ -17,6 +17,7 @@ import json
 import re
 import sys
 
+AI_DECL_HINT = "本集由 AI 生成，仅为观点引用，版权归原作者所有。"
 SPEED = 3.7          # 字/秒，TED 模式实测口径（2026-11-30《骆驼祥子》：2003字→546s=3.67字/秒）
                      # 纯朗读 edge-tts 默认约 4.4 字/秒；情绪标注降速后实测 3.67，用 --speed 可覆盖
 MIN_MIN, MAX_MIN = 6.0, 16.0
@@ -165,9 +166,12 @@ def main():
     rows.append(("正文禁词", not bad, "FAIL" if bad else "PASS",
                  f"命中 {bad}" if bad else "无 本章/前面说过/正如刚才 ✓"))
 
-    ai = ("AI生成" in raw or "AI 生成" in raw or "由AI" in raw)
-    rows.append(("AI 标识", ai, "WARN" if not ai else "PASS",
-                 "稿内含声明" if ai else "稿内无 AI 声明（TTS 阶段须注入首尾语音 + ID3）"))
+    # 2026-11-30 用户定案：AI 声明只放**结尾**，不放开头（开头留给 TED 钩子）
+    tail200 = re.sub(r"\s+", "", raw)[-260:]
+    ai = ("AI生成" in tail200 and ("版权归原作者" in tail200 or "版权归原" in tail200))
+    rows.append(("AI 标识(结尾)", ai, "FAIL" if not ai else "PASS",
+                 "稿末含「AI 生成 + 版权归原作者」✓" if ai
+                 else "稿末缺 AI 声明尾句（须为「" + AI_DECL_HINT + "」）"))
 
     nch = len([l for l in raw.split("\n") if l.strip().startswith("# ")])
     rows.append(("章节数", 2 <= nch <= 8, "WARN" if not (2 <= nch <= 8) else "PASS",

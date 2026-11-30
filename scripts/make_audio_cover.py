@@ -59,7 +59,7 @@ def main(out):
     # 底部信息
     f_meta = font(SANS, 34, 2)
     d.text((120, 1170), "第 1 集  ·  9 分钟  ·  三起三落", font=f_meta, fill=dim)
-    d.text((120, 1230), "本集由 AI 生成，内容为作品解读与引用", font=font(SANS, 30, 2), fill=(120, 112, 104))
+    d.text((120, 1230), "本集由 AI 生成，仅为观点引用", font=font(SANS, 30, 2), fill=(120, 112, 104))
 
     # 右下角印记
     d.rectangle([W - 190, H - 190, W - 120, H - 120], outline=gold, width=3)

@@ -36,6 +36,7 @@ requires: python>=3.10
 | 写稿 | `prompts/audio_ted_mode.txt`（派单附全文） | — |
 | 稿件门禁 | `python3 scripts/audio_gate.py 讲书稿.txt --book <书名>` | **exit 0**（`✅ 可进 TTS`）；FAIL 禁进 TTS |
 | 配音 | `python3 scripts/streaming_pipeline.py -f 稿.txt --voice husky_tender` | −16 LUFS、4.4 字/秒（atempo ±3%） |
+| **AI 声明（只结尾）** | 稿末单独一行：`本集由 AI 生成，仅为观点引用，版权归原作者所有。` | **开头不放任何 AI 声明**（开头 15 秒只留给钩子）；`LISTEN_BOOK_DISCLOSURE` 默认 `off`，要开头声明才显式开 |
 | **响度归一** | `python3 scripts/audio_loudnorm.py 音频.mp3` | **−16 ±0.6 LUFS**；`streaming_pipeline` 全链路**没有 loudnorm**（2026-11-30 实测 TED 产出 −24.4 LUFS），不补必挂 |
 | AI 标识 | `python3 scripts/audio_ai_label.py 音频.mp3 --script 稿.txt --book <书名>` | 稿内有声明 + ID3 写入 `AIGC=AI-generated` |
 | 封面 | `python3 scripts/make_audio_cover.py 出图.png` | 1400×1400；书名行≤4 字、字高 15–20%H；出图后**必人眼复核**字形/重叠 |
@@ -103,6 +104,9 @@ YYYYMMDD_书名_音频/
 **首跑暴露的两个真实缺陷（已记录，待修）**：
 1. `streaming_pipeline.py` **全链路无 loudnorm** → 已新增 `scripts/audio_loudnorm.py` 并写进主链路
 2. 流水线末尾「AI 声明插入」报 `Object of type PosixPath is not JSON serializable` 而静默跳过（脚本层声明仍在，故不影响合规，但要修）
+
+**用户定案（2026-11-30）**：AI 声明**只放音频结尾**，开头一句都不放（开头 15 秒是完播率命门）。
+标准尾句（22 字）：「本集由 AI 生成，仅为观点引用，版权归原作者所有。」——门禁只认结尾的这句，缺则 FAIL。
 
 **修复记录（2026-11-30 当天已修）**：
 - `cache_manager.get_l2()` 补 meta 时把 `volume/pitch/style_fp/path` **位置传错**，`PosixPath` 进了 meta json → `not JSON serializable`，头声明静默跳过。已改关键字传参 + `json.dump(default=str)` 兜底。

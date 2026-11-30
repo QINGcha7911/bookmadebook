@@ -22,7 +22,7 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # 《人工智能生成合成内容标识办法》2025-09-01 合规：音频开头声明
 # 合规：《人工智能生成合成内容标识办法》要求音频在**开头或结尾**做语音提示。
 # 讲书稿末行已含完整声明（结尾），故开头只放**2 秒短声明**，避免吃掉 TED 开场钩子。
-# 环境变量 LISTEN_BOOK_DISCLOSURE: short(默认) | full | off
+# 环境变量 LISTEN_BOOK_DISCLOSURE: off(默认，声明走稿末结尾语音) | short | full
 AI_DISCLOSURE_TEXT = "本节目由 AI 生成。"
 AI_DISCLOSURE_KEY = "ai_disclosure_short_v1"
 AI_DISCLOSURE_FULL = "本音频由 AI 生成，内容为书籍解读与观点引用，版权归原作者所有。"
@@ -676,7 +676,7 @@ async def pipeline(book_title: str, full_text: str, voice: str = "auto",
         print(f"🔗 拼接 {len(seg_files)} 段...")
         final_path = CACHE_DIR / f"{script_hash[:10]}_{run_token}.mp3"
         # AI 生成声明（合规）：放音频最开头，L2 缓存复用
-        _disc_mode = os.environ.get("LISTEN_BOOK_DISCLOSURE", "short").lower()
+        _disc_mode = os.environ.get("LISTEN_BOOK_DISCLOSURE", "off").lower()  # 2026-11-30 用户定案：声明只在结尾
         _disc_text = (AI_DISCLOSURE_FULL if _disc_mode == "full"
                       else "" if _disc_mode == "off" else AI_DISCLOSURE_TEXT)
         if _disc_mode == "off":
