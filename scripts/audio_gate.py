@@ -2,7 +2,7 @@
 """bookmadebook — 纯音频单集门禁 (audio gate)
 
 2026-11-29 用户定案「bookmadebook 只做纯音频」后新增。替代视频链的全部门禁，
-只校验「单集音频稿」这一件事：时长档位、开场钩子、起伏结构、信息密度、结尾钩子、
+只校验「单集音频稿」这一件事：时长（自由）、开场钩子、起伏结构、信息密度、结尾钩子、
 AI 标识、章节/金句计数。
 
 用法:
@@ -166,7 +166,7 @@ def main():
     rows = []
 
     ok, msg = check_duration(hz)
-    rows.append(("时长档位", ok, "FAIL" if not ok else "PASS", msg))
+    rows.append(("时长（自由）", ok, "FAIL" if not ok else "PASS", msg))
 
     hit = [w for w in BAD_OPEN if w in head]
     rows.append(("开场钩子", not hit, "FAIL" if hit else "PASS",
