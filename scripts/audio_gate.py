@@ -20,8 +20,12 @@ import sys
 AI_DECL_HINT = "本集由 AI 生成，仅为观点引用，版权归原作者所有。"
 SPEED = 3.7          # 字/秒，TED 模式实测口径（2026-11-30《骆驼祥子》：2003字→546s=3.67字/秒）
                      # 纯朗读 edge-tts 默认约 4.4 字/秒；情绪标注降速后实测 3.67，用 --speed 可覆盖
-MIN_MIN, MAX_MIN = 6.0, 16.0
-WINDOW_SEC = 90.0
+# 2026-11-30 用户定案：**时长自由选择**，不再硬性卡 6–16 分钟。
+# 保留 3 分钟下限（防半成品/误交）；16 分钟以上只提示完播率，不拦。
+# 信息密度窗口随时长自适应：短稿 90s、中长 150s、超长 180s——否则长篇必然误判空洞。
+MIN_MIN = 3.0
+SOFT_MAX_MIN = 16.0      # 超过只 WARN（完播率提示）
+WINDOW_SEC = 90.0        # 默认窗口，实际由 window_seconds(mins) 决定
 
 # 开头 40 字禁语（开场介绍句）
 BAD_OPEN = ["大家好", "今天推荐", "今天给大家", "我们来读", "让我们来",
@@ -72,10 +76,25 @@ def spoken_chars(txt):
     return len(re.findall(r'[\u4e00-\u9fff]', txt))
 
 
+def window_seconds(mins):
+    """信息密度窗口随时长自适应。"""
+    if mins <= 20:
+        return 90.0
+    if mins <= 45:
+        return 150.0
+    return 180.0
+
+
 def check_duration(hz):
+    """时长自由：只卡下限，不设上限。"""
     mins = hz / SPEED / 60.0
-    ok = MIN_MIN <= mins <= MAX_MIN
-    return ok, f"口播汉字 {hz} → {mins:.1f} min（档位 {MIN_MIN:.0f}–{MAX_MIN:.0f}）"
+    ok = mins >= MIN_MIN
+    if not ok:
+        return False, f"口播汉字 {hz} → {mins:.1f} min，低于 {MIN_MIN:.0f} min 下限（疑似半成品）"
+    if mins > SOFT_MAX_MIN:
+        return True, (f"口播汉字 {hz} → {mins:.1f} min（长表单集，≥{SOFT_MAX_MIN:.0f} min "
+                      f"完播率通常低于短集，仅提示不拦）")
+    return True, f"口播汉字 {hz} → {mins:.1f} min（自由时长，≥{MIN_MIN:.0f} min）"
 
 
 def has_concrete(win):
@@ -93,7 +112,8 @@ def has_concrete(win):
 
 def check_density(txt, hz):
     txt = re.sub(r'\s', '', txt)
-    need = int(WINDOW_SEC * SPEED)   # 一个 90s 窗 ≈ 396 汉字
+    win_s = window_seconds(hz / SPEED / 60.0)
+    need = int(win_s * SPEED)        # 90s 窗 ≈ 333 汉字；150s ≈ 555；180s ≈ 666
     wins = [txt[i:i + need] for i in range(0, len(txt), need)]
     wins = [w for w in wins if spoken_chars(w) >= need * 0.4]
     if not wins:
@@ -101,7 +121,7 @@ def check_density(txt, hz):
     empty = [i for i, w in enumerate(wins) if not has_concrete(w)]
     rate = len(empty) / len(wins)
     ok = rate <= 0.30
-    return ok, (f"{len(wins)} 个 90s 窗，空窗 {len(empty)} 个（{rate*100:.0f}%，"
+    return ok, (f"{len(wins)} 个 {win_s:.0f}s 窗，空窗 {len(empty)} 个（{rate*100:.0f}%，"
                 f"上限 30%）")
 
 
@@ -179,7 +199,15 @@ def main():
 
     ngold = len(re.findall(r'【金句】', raw))
     mins = hz / SPEED / 60.0
-    lo, hi = (4, 6) if mins < 13 else (5, 7)
+    # 金句密度随时长放宽（长表单集不能只有 5 条金句撑 45 分钟）
+    if mins < 13:
+        lo, hi = 4, 6
+    elif mins <= 20:
+        lo, hi = 5, 7
+    elif mins <= 45:
+        lo, hi = 6, 10
+    else:
+        lo, hi = 8, 14
     rows.append(("金句数", lo <= ngold <= hi, "WARN" if not (lo <= ngold <= hi) else "PASS",
                  f"{ngold} 条（本档要求 {lo}–{hi}）"))
 
