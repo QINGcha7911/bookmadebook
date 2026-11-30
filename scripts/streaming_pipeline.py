@@ -415,24 +415,59 @@ def add_chapter_markers(mp3_path: Path, chapters: List[dict], total_duration: fl
 def extract_chapters_from_text(full_text: str, segments: List[str],
                                durations: List[float],
                                segment_offsets: List[float] = None) -> List[dict]:
-    """根据文本标题和分段时长生成章节信息
+    """按稿件里的 `# 标题` 行生成章节标记（真实起止时间）。
 
-    segment_offsets: 每段在最终音频中的起始偏移（含 TED 停顿等插入时长）。
-    传 None 时退化为纯累加（无停顿场景），保持向后兼容。
+    2026-11-30 修复：原实现「一段一章」，45 分钟稿写出 190 个假章节（起止时间还是 0.5s 递推的乱数），
+    播放器章节列表完全不可用。现在只认 `# ` 标题行，起止时间取该章第一段在成片里的真实偏移。
+
+    segment_offsets: 每段在最终音频中的起始偏移（含 TED 停顿）。为 None 时按累计时长推算。
     """
-    chapters = []
-    cursor = 0.0
-    # 用章节标题切分（第N章/回/节），没有则按段落分
-    title_pattern = re.compile(r'^(第[一二三四五六七八九十百0-9]+[章节回]|[^\n]{2,20}?)[：:\s]', re.MULTILINE)
-    for i, seg in enumerate(segments):
-        m = title_pattern.search(seg)
-        title = m.group(1).strip() if m else f"Part {i+1}"
-        # 段起始偏移：优先用真实偏移（含停顿），否则累加
-        start = segment_offsets[i] if segment_offsets and i < len(segment_offsets) else cursor
-        end = start + (durations[i] if i < len(durations) else 0)
-        chapters.append({"title": title, "start": start, "end": end})
-        cursor = end
+    if segment_offsets:
+        total_dur = segment_offsets[-1] + (durations[-1] if durations else 0)
+    else:
+        total_dur = sum(durations) if durations else 0.0
+
+    def norm(t: str) -> str:
+        t = re.sub(r'【[^】]*】', '', t)
+        return re.sub(r'[^\u4e00-\u9fff0-9A-Za-z]', '', t)
+
+    # ① 抓 `# 标题` 及其后第一段正文（用于在各段中定位）
+    heads, cur, buf = [], None, []
+    for line in full_text.split("\n"):
+        s = line.strip()
+        if s.startswith("#"):
+            if cur:
+                heads.append((cur, norm("".join(buf))[:16]))
+            cur, buf = s.lstrip("#").strip(), []
+        elif s and cur:
+            buf.append(s)
+    if cur:
+        heads.append((cur, norm("".join(buf))[:16]))
+    if not heads:
+        return [{"title": "全篇", "start": 0.0, "end": total_dur}]
+
+    seg_norm = [norm(s) for s in segments]
+
+    # ② 逐章定位真实起始偏移
+    chapters, pos = [], 0
+    for i, (title, probe) in enumerate(heads):
+        start, found = 0.0, False
+        if probe:
+            for j in range(pos, len(seg_norm)):
+                if seg_norm[j] and (seg_norm[j].startswith(probe) or probe[:10] in seg_norm[j]):
+                    start = (segment_offsets[j] if segment_offsets and j < len(segment_offsets)
+                             else sum(durations[:j]))
+                    pos, found = j, True
+                    break
+        if not found:
+            start = (i / max(len(heads), 1)) * total_dur   # 兜底：按章序比例
+        chapters.append({"title": title, "start": start})
+
+    for i in range(len(chapters) - 1):
+        chapters[i]["end"] = chapters[i + 1]["start"]
+    chapters[-1]["end"] = total_dur
     return chapters
+
 
 async def pipeline(book_title: str, full_text: str, voice: str = "auto",
                    rate: str = "+0%", mode: str = "full",
